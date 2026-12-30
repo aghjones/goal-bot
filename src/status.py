@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from src import bot
+from src.access import dashboard_only
 from src.command.command_queue import command_queue, State
 from src.game_thread import GameThread
 from src.output.output import output
@@ -167,4 +168,4 @@ def register_status_route(app) -> None:
     """
     Register the status page on the given Flask app.
     """
-    app.add_url_rule("/status", endpoint="status", view_func=get_status)
+    app.add_url_rule("/status", endpoint="status", view_func=dashboard_only(get_status))

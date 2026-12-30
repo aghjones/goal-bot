@@ -9,7 +9,6 @@ import logging
 import signal
 import sys
 
-from os import path
 from flask import Flask
 from waitress import serve
 
@@ -17,6 +16,7 @@ from src import logger
 from src import schedule
 from src import bot
 from src import health
+from src import log_page
 from src import status
 from src.output.output import output
 
@@ -31,11 +31,7 @@ def home():
     """
     Front-end of the web application.
     """
-    if not path.exists ("bot.log"):
-        return ""
-
-    with open("bot.log", encoding="utf-8") as log_file:
-        return "<xmp>" + log_file.read() + "</xmp>"
+    return "The goal bot is running."
 
 def shutdown(_signum, _frame):
     """
@@ -47,6 +43,7 @@ def shutdown(_signum, _frame):
 
 health.register_health_route(app)
 status.register_status_route(app)
+log_page.register_log_route(app)
 
 signal.signal(signal.SIGTERM, shutdown)
 

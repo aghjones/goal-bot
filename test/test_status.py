@@ -44,10 +44,12 @@ def _check(name: str, games=()) -> dict:
         return next(check for check in status.get_status()["checks"] if check["name"] == name)
 
 
-def test_status_page_is_json():
+def test_status_page_is_json(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_TOKEN", "secret")
     app = Flask(__name__)
     status.register_status_route(app)
-    response = app.test_client().get("/status")
+    assert app.test_client().get("/status").status_code == 403
+    response = app.test_client().get("/status", headers={"Authorization": "Bearer secret"})
     assert response.status_code == 200
     assert {"version", "started_at", "checks", "facts", "errors"} == set(response.json)
 
