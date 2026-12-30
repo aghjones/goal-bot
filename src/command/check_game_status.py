@@ -25,6 +25,11 @@ class CheckGameStatus(Command):
         """
         if len(self.threads) > 0:
             for thread in self.threads:
-                if not thread.is_game_over():
+                # A game that has not started cannot be over, so skip the API call.
+                if not thread.has_started() or not thread.is_game_over():
+                    return
+                # Highlights can still be found for a while after the game. Stopping before the
+                # thread finishes would hold them until the queue restarts the next morning.
+                if thread.is_alive():
                     return
             command_queue.stop()

@@ -2,12 +2,16 @@
 This module defines the Post Highlight command.
 """
 
-from typing import Optional
+import time
+from typing import Dict, Optional
 
 from src.command.command import Command, Priority
 from src.data.highlight import Highlight
 from src.logger import log
 from src.output import output
+
+MAX_PARTIAL_ATTEMPTS        : int   = 3
+PARTIAL_RETRY_DELAY_SECONDS : float = 60
 
 # pylint: disable=too-few-public-methods
 class PostHighlight(Command):
@@ -40,35 +44,40 @@ class PostHighlight(Command):
                 self.highlight.post_id = {}
                 return
 
-            duplicate_status = output.has_posted_today(text)
-            all_outputs_duplicate = len(duplicate_status) > 0 and all(duplicate_status.values())
-            any_output_duplicate = any(duplicate_status.values())
-            result = output.post_with_media(
-                text,
-                self.highlight.video,
-                duplicate_status,
-            )
-
-            if any(post_id is not None for post_id in result.values()):
-                self.highlight.post_id = result
-                return
-
-            if all_outputs_duplicate:
-                # Terminal duplicate for this day; keep sentinel to avoid retries.
-                terminal_duplicate_result = dict(result)
-                terminal_duplicate_result["_duplicate"] = None
-                self.highlight.post_id = terminal_duplicate_result
-                return
-
-            if any_output_duplicate:
-                # At least one output already posted this highlight for the day.
-                # Avoid retry loops when remaining outputs are unavailable (for example 429).
-                terminal_duplicate_result = dict(result)
-                terminal_duplicate_result["_duplicate"] = None
-                self.highlight.post_id = terminal_duplicate_result
-                return
-
-            # Transient failure (for example, media temporarily unavailable). Allow retry.
-            self.highlight.post_id = {}
+            posted = {name: post_id for name, post_id in self.highlight.post_id.items()
+                      if post_id is not None}
+            skip = {name: duplicate or name in posted
+                    for name, duplicate in output.has_posted_today(text).items()}
+            result = output.post_with_media(text, self.highlight.video, skip)
+            self._save_result({**result, **posted}, skip)
         finally:
             self.highlight.is_pending = False
+
+
+    def _save_result(self, post_ids : Dict[str, Optional[Dict[str, str]]],
+                     skipped : Dict[str, bool]) -> None:
+        """
+        Store the result of a post, and decide whether or not it should be retried.
+        """
+        failed = [name for name, post_id in post_ids.items()
+                  if post_id is None and not skipped.get(name, False)]
+
+        if len(failed) == len(post_ids):
+            # Transient failure (for example, media temporarily unavailable). Allow retry.
+            self.highlight.post_id = {}
+            return
+
+        if failed:
+            # Only some outputs have this goal. Retry the others, but not forever since they may
+            # be unavailable for a long time (for example 429).
+            self.highlight.partial_attempts += 1
+            if self.highlight.partial_attempts < MAX_PARTIAL_ATTEMPTS:
+                self.highlight.retry_at = time.monotonic() + PARTIAL_RETRY_DELAY_SECONDS
+                self.highlight.post_id = {**post_ids, "_retry": None}
+                return
+            log.error("Giving up on posting highlight to: " + ", ".join(failed))
+
+        if all(post_id is None for post_id in post_ids.values()):
+            # Terminal duplicate for this day; keep sentinel to avoid retries.
+            post_ids["_duplicate"] = None
+        self.highlight.post_id = post_ids

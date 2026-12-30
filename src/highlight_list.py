@@ -47,6 +47,19 @@ class HighlightList:
         return None
 
 
+    def find_same_goal(self, highlight : Highlight) -> Optional[Highlight]:
+        """
+        Return the stored highlight for the same goal, if any. The NHL sometimes replaces the clip
+        for a goal, which gives the highlight a new ID.
+        """
+        if highlight.event is None:
+            return None
+        for existing in self.highlights.values():
+            if existing.event is not None and existing.event.is_same_goal(highlight.event):
+                return existing
+        return None
+
+
     def clear(self) -> None:
         """
         Clear the list of highlights.

@@ -8,6 +8,8 @@ env:
 jobs:
     test:
       runs-on: ubuntu-latest
+      outputs:
+        coverage: ${{ steps.coverage.outputs.total }}
 
       steps:
         - uses: actions/checkout@v4
@@ -32,13 +34,43 @@ jobs:
             python -m pip install --upgrade pip
             pip install -r requirements.txt
 
-        - name: Run unit tests
-          run: make test
+        - name: Run unit tests and check coverage
+          run: make coverage
+
+        - name: Read total coverage
+          id: coverage
+          run: echo "total=$(python -m coverage report --format=total)" >> "$GITHUB_OUTPUT"
 
         - name: Publish Unit Test Results
           uses: EnricoMi/publish-unit-test-result-action@v2.17.1
           with:
             files: ./results.xml
+
+    # Publish the result for the README badge to the "badges" branch.
+    coverage-badge:
+      needs: test
+      if: github.ref == 'refs/heads/main'
+      runs-on: ubuntu-latest
+      permissions:
+        contents: write
+
+      steps:
+        - name: Publish coverage badge
+          env:
+            COVERAGE: ${{ needs.test.outputs.coverage }}
+            GH_TOKEN: ${{ github.token }}
+          run: |
+            if [ "$COVERAGE" -ge 90 ]; then color=brightgreen
+            elif [ "$COVERAGE" -ge 75 ]; then color=yellow
+            else color=red; fi
+            git init -q badge
+            cd badge
+            echo "{\"schemaVersion\":1,\"label\":\"coverage\",\"message\":\"$COVERAGE%\",\"color\":\"$color\"}" > coverage.json
+            git add coverage.json
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -q -m "Update coverage badge"
+            git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:badges
 
     lint:
       runs-on: ubuntu-latest

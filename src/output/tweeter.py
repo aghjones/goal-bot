@@ -102,13 +102,13 @@ class Tweeter(Outputter):
             user = self.client.get_user(username=USERNAME)
             if is_data_valid(user):
                 self.user_id : int = user.data.get("id", 0)
-        except tweepy.TweepyException as err:
+        except (tweepy.TweepyException, requests.exceptions.RequestException) as err:
             log.error("Twitter - could not retrieve user: " + str(err))
 
         # Load recent account posts to prevent duplicates across restarts/re-runs.
         try:
             self.posts = self.get_posts_for_reference_day()
-        except tweepy.TweepyException as err:
+        except (tweepy.TweepyException, requests.exceptions.RequestException) as err:
             log.error("Twitter - could not retrieve today's posts: " + str(err))
 
 
@@ -129,7 +129,7 @@ class Tweeter(Outputter):
         self.duplicate_reference_date = value
         try:
             self.posts = self.get_posts_for_reference_day()
-        except tweepy.TweepyException as err:
+        except (tweepy.TweepyException, requests.exceptions.RequestException) as err:
             log.error("Twitter - could not refresh posts for duplicate checks: " + str(err))
 
 
@@ -379,7 +379,7 @@ class Tweeter(Outputter):
             except tweepy.TweepyException as err:
                 log.error("Twitter - could not query recent tweets: " + str(err))
                 break
-            except requests.exceptions.ConnectionError:
+            except requests.exceptions.RequestException:
                 log.error("Twitter - connection error occurred while retrieving tweets.")
                 break
 

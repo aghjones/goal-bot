@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from typing import Dict, Optional
 
-from src.command.post_highlight import PostHighlight
+from src.command.post_highlight import MAX_PARTIAL_ATTEMPTS, PostHighlight
 
 
 class _FakeHighlight:
@@ -14,6 +14,8 @@ class _FakeHighlight:
         self.video = "https://example.test/video"
         self.post_id: Dict[str, Optional[Dict[str, str]]] = {}
         self.is_pending = False
+        self.partial_attempts = 0
+        self.retry_at = 0.0
 
     def get_post(self):
         return "Goal text\n\nColorado: 3 Minnesota: 2"
@@ -52,18 +54,39 @@ class TestPostHighlight(unittest.TestCase):
 
     @patch("src.command.post_highlight.output.post_with_media")
     @patch("src.command.post_highlight.output.has_posted_today")
-    def test_partial_duplicate_failure_stops_retry_loop(self, has_posted_today_mock, post_with_media_mock):
+    def test_partial_duplicate_failure_stops_after_limited_retries(self, has_posted_today_mock, post_with_media_mock):
         has_posted_today_mock.return_value = {"bluesky": False, "twitter": True}
         post_with_media_mock.return_value = {"bluesky": None, "twitter": None}
 
         highlight = _FakeHighlight()
-        command = PostHighlight(highlight)
-        command.execute()
+        for _ in range(MAX_PARTIAL_ATTEMPTS - 1):
+            PostHighlight(highlight).execute()
+            self.assertIn("_retry", highlight.post_id)
+        PostHighlight(highlight).execute()
 
         self.assertEqual(
             highlight.post_id,
             {"bluesky": None, "twitter": None, "_duplicate": None},
         )
+
+    @patch("src.command.post_highlight.output.post_with_media")
+    @patch("src.command.post_highlight.output.has_posted_today")
+    def test_partial_failure_retries_only_the_failed_output(self, has_posted_today_mock, post_with_media_mock):
+        has_posted_today_mock.return_value = {"bluesky": False, "twitter": False}
+        post_with_media_mock.return_value = {"bluesky": None, "twitter": {"id": "1"}}
+
+        highlight = _FakeHighlight()
+        PostHighlight(highlight).execute()
+
+        self.assertIn("_retry", highlight.post_id)
+        self.assertEqual(highlight.post_id["twitter"], {"id": "1"})
+        self.assertGreater(highlight.retry_at, 0)
+
+        post_with_media_mock.return_value = {"bluesky": {"uri": "u"}, "twitter": None}
+        PostHighlight(highlight).execute()
+
+        self.assertEqual(post_with_media_mock.call_args.args[2], {"bluesky": False, "twitter": True})
+        self.assertEqual(highlight.post_id, {"bluesky": {"uri": "u"}, "twitter": {"id": "1"}})
 
     @patch("src.command.post_highlight.output.post_with_media")
     @patch("src.command.post_highlight.output.has_posted_today")

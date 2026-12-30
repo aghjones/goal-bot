@@ -16,6 +16,7 @@ BRIGHTCOVE_ID : str = "6415718365001"
 VIDEO_FORMAT  : str = "EXtG1xJ7H_default"
 VIDEO_URL     : str = BASE_URL + BRIGHTCOVE_ID + "/" + VIDEO_FORMAT + "/index.html?videoId="
 
+# pylint: disable=too-many-instance-attributes
 class Highlight:
     """
     This class defines a Highlight.
@@ -29,6 +30,10 @@ class Highlight:
         self.goal_id   : int                 = int(data["homeScore"]) + int(data["awayScore"])
         self.post_id   : Dict[str, Optional[Dict[str, str]]] = {}
         self.is_pending: bool                = False
+
+        # Used to retry when only some of the outputs were posted to successfully
+        self.partial_attempts : int   = 0
+        self.retry_at         : float = 0.0
 
         if self.game_data:
             self.event = EventParser(self.game_id, self.goal_id).parse()
@@ -171,7 +176,7 @@ class Highlight:
             update_text = templates.GOAL_TIME_UPDATE_TEMPLATE.format(**event_values)
 
         # Assists have been changed
-        if primary_assist_modified and secondary_assist_modified:
+        if primary_assist_modified and (secondary_assist_modified or secondary_assist_added):
             update_text = templates.ASSIST_UPDATE_TEMPLATE.format(**event_values)
         elif primary_assist_modified:
             update_text = templates.PRIMARY_ASSIST_UPDATE_TEMPLATE.format(**event_values)
@@ -179,7 +184,7 @@ class Highlight:
             update_text = templates.SECONDARY_ASSIST_UPDATE_TEMPLATE.format(**event_values)
 
         # Assists have been added
-        if primary_assist_added and secondary_assist_added:
+        elif primary_assist_added and secondary_assist_added:
             update_text = templates.ASSIST_ADD_BOTH_TEMPLATE.format(**event_values)
         elif primary_assist_added:
             update_text = templates.ASSIST_ADD_PRIMARY_TEMPLATE.format(**event_values)
@@ -188,6 +193,13 @@ class Highlight:
 
         # Goal scorer has been changed
         if scorer_modified:
-            update_text = templates.SCORER_UPDATE_TEMPLATE.format(**event_values)
+            # A new scorer almost always means new assists, so include them in the same update
+            assist_string : str = ""
+            if self.event.secondary_assist is not None:
+                assist_string = templates.TWO_ASSIST_TEMPLATE.format(**event_values)
+            elif self.event.primary_assist is not None:
+                assist_string = templates.ONE_ASSIST_TEMPLATE.format(**event_values)
+            update_text = templates.SCORER_UPDATE_TEMPLATE.format(assists=assist_string,
+                                                                  **event_values)
 
         return update_text

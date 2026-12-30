@@ -2,8 +2,9 @@
 This module handles parsing of the JSON content data.
 """
 
+import time
 from datetime import datetime
-from typing import Optional
+from typing import Dict, Optional
 
 from src.command.command_queue import command_queue
 from src.command.post_highlight import PostHighlight
@@ -16,6 +17,9 @@ from src.parser.parser import Parser
 
 GAME_CENTER_URL : str = "https://api-web.nhle.com/v1/gamecenter/"
 
+# Goal corrections are only posted while the game is in one of these states.
+IN_PROGRESS_STATES = ("LIVE", "CRIT")
+
 class ContentParser(Parser):
     """
     This class defines the parser for the live feed data.
@@ -26,6 +30,7 @@ class ContentParser(Parser):
         self.game_id        : int = game_id
         self.highlight_list : HighlightList = HighlightList()
         self.start_time     : datetime = start_time
+        self.unconfirmed_updates : Dict[int, str] = {}
 
 
     def _process_new_highlight(self, highlight: Highlight) -> None:
@@ -42,37 +47,81 @@ class ContentParser(Parser):
             log.error("Highlight event is none. Could not enqueue.")
 
 
-    def _process_existing_highlight(
-        self, highlight: Highlight, previous: Optional[Highlight]
-    ) -> None:
+    def _process_existing_highlight(self, highlight: Highlight, previous: Highlight) -> None:
         """
         Process an existing highlight (retry or update).
         """
-        if previous is None or self._is_post_terminal(previous):
-            # Check for event update on terminal posts
-            if previous is not None and previous.event != highlight.event:
-                log.info("Updating existing highlight: " + str(highlight.id))
-                self.highlight_list.update(highlight)
-                command_queue.enqueue(PostReply(highlight, previous))
+        if self._is_post_terminal(previous):
+            self._process_update(highlight, previous)
             return
 
-        # Non-terminal: check for retry eligibility
-        if previous.event != highlight.event:
-            self.highlight_list.update(highlight)
-            previous = highlight
+        if previous.is_pending:
+            return
 
-        if previous.is_pending or "_queued" in previous.post_id:
-            return  # Still pending or queued, no retry
+        # Nothing has been published yet, so make sure that we post the latest details.
+        posted = self._posted_ids(previous)
+        if not posted and highlight.event is not None:
+            previous.event = highlight.event
+
+        if "_queued" in previous.post_id or time.monotonic() < previous.retry_at:
+            return
 
         # Check if ready for retry
         retry_text: Optional[str] = previous.get_post()
         if retry_text is not None and self._is_duplicate_on_all_outputs(retry_text):
-            previous.post_id = {"_duplicate": None}
+            previous.post_id = {**posted, "_duplicate": None}
             return
 
         log.info("Retrying highlight post: " + str(highlight.id))
-        previous.post_id = {"_queued": None}
+        previous.post_id = {**posted, "_queued": None}
         command_queue.enqueue(PostHighlight(previous))
+
+
+    def _process_update(self, highlight: Highlight, previous: Highlight) -> None:
+        """
+        Reply to the original posts when the details of a goal are corrected during the game.
+
+        The stored event is always the version that was last published. It is only replaced when a
+        reply is sent, so data that disappears and then comes back does not cause a reply.
+        """
+        if self.data.get("gameState") not in IN_PROGRESS_STATES:
+            return
+
+        if highlight.event is None or previous.event is None or not self._posted_ids(previous):
+            return
+
+        text: Optional[str] = None
+        if highlight.event != previous.event:
+            text = highlight.get_reply(previous.event)
+
+        if text is None:
+            self.unconfirmed_updates.pop(highlight.id, None)
+            return
+
+        # Wait until the same correction is seen twice in a row, in case of a momentary glitch.
+        if self.unconfirmed_updates.get(highlight.id) != text:
+            self.unconfirmed_updates[highlight.id] = text
+            return
+
+        log.info("Updating existing highlight: " + str(highlight.id))
+        del self.unconfirmed_updates[highlight.id]
+        highlight.post_id = previous.post_id
+        self.highlight_list.update(highlight)
+        command_queue.enqueue(PostReply(highlight, previous))
+
+
+    def _find_existing(self, highlight: Highlight) -> Optional[Highlight]:
+        """
+        Return the stored highlight for this goal, or None if this is a new goal.
+        """
+        previous = self.highlight_list.get(highlight.id)
+        if previous is None:
+            previous = self.highlight_list.find_same_goal(highlight)
+            if previous is not None:
+                log.info("Highlight " + str(previous.id) + " was replaced by " + str(highlight.id))
+                previous.id = highlight.id
+                self.highlight_list.add(previous)
+        return previous
 
 
     def parse(self) -> None:
@@ -103,11 +152,32 @@ class ContentParser(Parser):
                     log.warning("Skipping malformed goal payload: " + str(exc))
                     continue
 
-                if not self.highlight_list.exists(highlight):
+                previous = self._find_existing(highlight)
+                if previous is None:
                     self._process_new_highlight(highlight)
                 else:
-                    previous = self.highlight_list.get(highlight.id)
                     self._process_existing_highlight(highlight, previous)
+
+
+    def has_unposted_goals(self) -> bool:
+        """
+        Return whether any goal is missing from the feed, is still waiting for its clip or has not
+        finished posting.
+        If the latest request failed then we can't tell, so assume that there is one.
+        """
+        if not self.data:
+            return True
+
+        goals = [goal for period in self.data.get("summary", {}).get("scoring") or []
+                 for goal in period.get("goals", [])]
+        final_score = sum(self.data.get(team, {}).get("score", 0)
+                          for team in ("homeTeam", "awayTeam"))
+
+        if len(goals) < final_score or any("highlightClip" not in goal for goal in goals):
+            return True
+
+        return any(not self._is_post_terminal(highlight)
+                   for highlight in self.highlight_list.highlights.values())
 
 
     @staticmethod
@@ -116,6 +186,9 @@ class ContentParser(Parser):
         Return True when this highlight should not be retried.
         Successful posts and duplicate posts are terminal.
         """
+        if "_queued" in highlight.post_id or "_retry" in highlight.post_id:
+            return False
+
         if "_duplicate" in highlight.post_id:
             return True
 
@@ -130,6 +203,15 @@ class ContentParser(Parser):
             if post_id is not None:
                 return True
         return False
+
+
+    @staticmethod
+    def _posted_ids(highlight: Highlight) -> Dict[str, Optional[Dict[str, str]]]:
+        """
+        Return the IDs of the posts that have been published for this highlight.
+        """
+        return {name: post_id for name, post_id in highlight.post_id.items()
+                if post_id is not None}
 
 
     @staticmethod

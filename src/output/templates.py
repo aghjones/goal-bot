@@ -44,7 +44,7 @@ ONE_ASSIST_TEMPLATE = """ Assisted by {primary_assist}."""
 TWO_ASSIST_TEMPLATE = """ Assisted by {primary_assist} and {secondary_assist}."""
 
 SCORER_UPDATE_TEMPLATE = """\
-The goal is now being awarded to {scorer}.
+The goal is now being awarded to {scorer}.{assists}
 
 {hashtags}
 """
