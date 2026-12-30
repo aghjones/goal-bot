@@ -14,6 +14,7 @@ from src.output.bluesky import BlueSky
 from src.output.tweeter import Tweeter
 from src.output import video
 from src.logger import log
+from src.tracker import tracker
 from src import utils
 
 
@@ -141,12 +142,14 @@ def post_with_media(
     if media and downloaded_media is None and not output.dry_run:
         for outputter in outputters_to_send:
             post_ids[outputter.name()] = None
+            tracker.record_post(outputter.name(), False)
         return post_ids
 
     try:
         media_source = downloaded_media if downloaded_media is not None else media
         for outputter in outputters_to_send:
             post_id : Optional[Dict[str, str]] = outputter.post_with_media(text, media_source)
+            tracker.record_post(outputter.name(), post_id is not None)
             post_ids[outputter.name()] = post_id
 
     finally:
