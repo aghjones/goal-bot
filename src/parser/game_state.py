@@ -10,6 +10,11 @@ class GameStateParser(Parser):
     This class defines the parser for game data.
     """
 
+    # The game state is polled frequently and a missed check is harmless, so fail fast
+    # rather than holding up the command queue.
+    max_attempts    : int   = 2
+    request_timeout : float = 5
+
     def __init__(self, game_id : int):
         super().__init__(game_id, "/play-by-play")
 

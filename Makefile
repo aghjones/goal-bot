@@ -8,7 +8,7 @@ test:
 
 .PHONY: coverage
 coverage:
-	python -m coverage run --source src/ -m pytest --junitxml results.xml test/
+	python -m coverage run -m pytest --junitxml results.xml test/
 	python -m coverage report
 
 .PHONY: lint

@@ -12,6 +12,11 @@ class Score:
         self._home_goals  : int = data["homeScore"]
         self._away_goals  : int = data["awayScore"]
 
+    def __eq__(self, other) -> bool:
+        return (isinstance(other, Score) and
+                self.home_goals == other.home_goals and
+                self.away_goals == other.away_goals)
+
     @property
     def home_goals(self) -> int:
         """

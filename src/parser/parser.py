@@ -8,6 +8,7 @@ import time
 import random
 import gzip
 import json
+import zlib
 
 import requests
 import requests.utils
@@ -30,6 +31,7 @@ BROWSER_HEADERS = {
 
 MAX_ATTEMPTS = 4
 BASE_SLEEP = 0.4
+REQUEST_TIMEOUT = 10
 
 
 class Parser(ABC):
@@ -38,6 +40,10 @@ class Parser(ABC):
     and defensive checks for CDN anomalies. Subclasses implement parse() to convert
     raw API JSON into structured domain-specific objects.
     """
+
+    # Subclasses may override these to fail faster when a result is non-critical.
+    max_attempts: int = MAX_ATTEMPTS
+    request_timeout: float = REQUEST_TIMEOUT
 
     def __init__(self, game_id: int, path: str,
                  base_url: str = NHL_API_URL) -> None:
@@ -52,12 +58,12 @@ class Parser(ABC):
         time.sleep(sleep_time)
 
     def _fetch_json_with_retry(self) -> Optional[Any]:
-        for attempt in range(1, MAX_ATTEMPTS + 1):
+        for attempt in range(1, self.max_attempts + 1):
             try:
                 resp = requests.get(
                     self.url,
                     headers=BROWSER_HEADERS,
-                    timeout=10,
+                    timeout=self.request_timeout,
                 )
             except requests.exceptions.Timeout:
                 log.error(
@@ -70,6 +76,10 @@ class Parser(ABC):
                     f"Connection error occurred while pulling data from: "
                     f"{self.url}"
                 )
+                self._sleep_backoff(attempt)
+                continue
+            except requests.exceptions.RequestException as e:
+                log.error(f"Request failed while pulling data from {self.url}: {e}")
                 self._sleep_backoff(attempt)
                 continue
 
@@ -86,7 +96,7 @@ class Parser(ABC):
             if raw.startswith(b"\x1f\x8b\x08"):
                 try:
                     raw = gzip.decompress(raw)
-                except OSError as e:
+                except (OSError, EOFError, zlib.error) as e:
                     log.error(
                         f"Gzip decode error from {self.url}: {e}"
                     )

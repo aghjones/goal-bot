@@ -65,6 +65,7 @@ def check_for_updates() -> None:
 
         log.flush()
         log.info("Checking for games today...")
+        today : datetime = schedule.get_current_date()
 
         games : Optional[List[int]] = schedule.get_todays_games()
 
@@ -92,6 +93,11 @@ def check_for_updates() -> None:
 
         else:
             log.info("There are no games today. Pausing until tomorrow.")
+
+        # Waiting here would skip a full day if we finished after the next morning had begun
+        if (schedule.get_current_date() > today and
+            schedule.get_current_time() >= schedule.get_morning()):
+            continue
 
         wait_until_morning()
 

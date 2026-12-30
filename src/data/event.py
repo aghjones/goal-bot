@@ -2,7 +2,6 @@
 This module contains parsing of a play-by-play event.
 """
 
-from dataclasses import dataclass
 from typing import Any, List, Optional
 
 from datetime import datetime, timedelta
@@ -68,6 +67,14 @@ def get_time_remaining(period : Period, data : Any) -> str:
     return f"{minutes:02}:{seconds:02}"
 
 
+def to_seconds(clock : str) -> int:
+    """
+    Convert a MM:SS clock string to seconds.
+    """
+    minutes, seconds = clock.split(":")
+    return int(minutes) * 60 + int(seconds)
+
+
 def get_strength(data) -> Optional[str]:
     """
     Return the strength (even strength, power play or shorthanded) from the given event.
@@ -81,14 +88,14 @@ def is_empty_net(data) -> bool:
     """
     return data.get("goalModifier", False) == "empty-net"
 
+# The largest correction to a goal's time, in seconds, for it to be considered the same goal.
+SAME_GOAL_TOLERANCE : int = 10
+
 # pylint: disable=too-many-instance-attributes
-@dataclass
 class Event:
     """
     The base event class.
     """
-
-    null_post : Optional[Any] = None
 
     def __init__(self, period : Period, data : Any):
         self.period           : Period        = period
@@ -100,6 +107,23 @@ class Event:
         self.secondary_assist : Optional[str] = get_secondary_assist(data)
         self.strength         : Optional[str] = get_strength(data)
         self.is_empty_net     : bool          = is_empty_net(data)
+
+
+    def __eq__(self, other) -> bool:
+        """
+        Events are equal when every detail of the goal is the same.
+        """
+        return isinstance(other, Event) and vars(self) == vars(other)
+
+
+    def is_same_goal(self, other : 'Event') -> bool:
+        """
+        Return a boolean indicating whether both events describe the same goal, even if its details
+        have since been corrected.
+        """
+        return (self.score == other.score and
+                self.period == other.period and
+                abs(to_seconds(self.time) - to_seconds(other.time)) <= SAME_GOAL_TOLERANCE)
 
 
     def is_scorer_modified(self, previous : 'Event') -> bool:

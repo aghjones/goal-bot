@@ -58,6 +58,7 @@ class TestContentParser(unittest.TestCase):
         existing.event = event_obj
         existing.post_id = {}
         existing.is_pending = False
+        existing.retry_at = 0.0
         existing.get_post.return_value = "Goal text\n\nColorado: 1 Minnesota: 0"
         parser.highlight_list.add(existing)
 
@@ -103,6 +104,7 @@ class TestContentParser(unittest.TestCase):
         existing.event = event_obj
         existing.post_id = {"_queued": None}
         existing.is_pending = False
+        existing.retry_at = 0.0
         parser.highlight_list.add(existing)
 
         incoming = MagicMock()

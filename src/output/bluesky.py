@@ -34,6 +34,13 @@ BASE_URL = "https://bsky.social/xrpc/"
 
 REQUEST_TIMEOUT = 30
 
+# The feed returns at most 100 posts per page, and a busy night can have more goals than that.
+FEED_PAGE_SIZE = 100
+FEED_MAX_PAGES = 5
+
+# Time to wait before checking whether a post was created despite a network error
+CONFIRM_DELAY_SECONDS = 5
+
 
 def now() -> str:
     """
@@ -156,7 +163,11 @@ class BlueSky(Outputter):
         if not self._initialized:
             if not self.create_session():
                 return
-            self.posts = self.get_posts_for_reference_day()
+            posts = self._fetch_reference_day_posts()
+            if posts is None:
+                # Try again next time, since we can't detect duplicates without the history
+                return
+            self.posts = posts + self.posts
             self._initialized = True
 
 
@@ -232,6 +243,31 @@ class BlueSky(Outputter):
         return super().has_posted(text)
 
 
+    def has_posted_today(self, query: str = "") -> bool:
+        """
+        Ensure Bluesky state is initialized before duplicate checks. Otherwise the first goal
+        checked after a restart is always posted again.
+        """
+        self._ensure_initialized()
+        return super().has_posted_today(query)
+
+
+    def _find_created_post(self, post : dict) -> Optional[Dict[str, str]]:
+        """
+        Look for a post that may have been created even though the request failed, so that a retry
+        does not post it twice.
+        """
+        time.sleep(CONFIRM_DELAY_SECONDS)
+        for item in (self._fetch_author_feed() or {}).get("feed", []):
+            found = item.get("post", {})
+            record = found.get("record", {})
+            if (record.get("text") == post["text"] and
+                record.get("createdAt") == post["createdAt"]):
+                self.add_post(post["text"])
+                return {"uri": found["uri"], "cid": found["cid"]}
+        return None
+
+
     def request(self, post : dict) -> Optional[Dict[str, str]]:
         """
         Send a POST request to the Bluesky API with the given post data.
@@ -258,7 +294,7 @@ class BlueSky(Outputter):
                         timeout=REQUEST_TIMEOUT)
         except requests.exceptions.RequestException as error:
             log.error("Bluesky - createRecord request failed: " + str(error))
-            return None
+            return self._find_created_post(post)
 
         if response.ok:
             self.add_post(post["text"])
@@ -529,9 +565,9 @@ class BlueSky(Outputter):
         return self.request(post)
 
 
-    def _fetch_author_feed(self) -> Optional[dict]:
+    def _fetch_author_feed(self, cursor : Optional[str] = None) -> Optional[dict]:
         """
-        Retrieve author feed payload for the authenticated account.
+        Retrieve a page of the author feed for the authenticated account.
         """
         if self.session is None:
             return None
@@ -546,14 +582,18 @@ class BlueSky(Outputter):
             log.error("Bluesky - Missing access token for author feed lookup.")
             return None
 
+        params : Dict[str, Any] = {
+            "actor": did,
+            "includePins": "false",
+            "limit": FEED_PAGE_SIZE,
+        }
+        if cursor is not None:
+            params["cursor"] = cursor
+
         try:
             response = requests.get(
                 BASE_URL + "app.bsky.feed.getAuthorFeed",
-                params={
-                    "actor": did,
-                    "includePins": "false",
-                    "limit": 100,
-                },
+                params=params,
                 headers={"Authorization": "Bearer " + access_token},
                 timeout=REQUEST_TIMEOUT,
             )
@@ -591,8 +631,27 @@ class BlueSky(Outputter):
         """
         Return account posts from the configured duplicate reference day.
         """
-        feed_payload = self._fetch_author_feed()
-        if feed_payload is None:
-            return []
+        return self._fetch_reference_day_posts() or []
 
-        return self._extract_reference_day_posts(feed_payload)
+
+    def _fetch_reference_day_posts(self) -> Optional[List[str]]:
+        """
+        Return the reference day's posts, or None if they could not be retrieved.
+        """
+        result : List[str]     = []
+        cursor : Optional[str] = None
+
+        for _ in range(FEED_MAX_PAGES):
+            feed_payload = self._fetch_author_feed(cursor)
+            if feed_payload is None:
+                return None
+
+            page = self._extract_reference_day_posts(feed_payload)
+            result.extend(page)
+
+            # The feed is newest first, so stop at the first page with nothing from this day
+            cursor = feed_payload.get("cursor")
+            if cursor is None or not page:
+                break
+
+        return result
