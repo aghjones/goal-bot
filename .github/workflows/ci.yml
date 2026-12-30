@@ -173,3 +173,23 @@ jobs:
             region: ca-central-1
             deployment_package: deploy.zip
             use_existing_version_if_available: true
+
+    # Delete old container images. Branches only do a dry run, which lists what would be deleted.
+    clean-images:
+        needs: [build, deploy]
+        if: ${{ !cancelled() && needs.build.result == 'success' && (needs.deploy.result == 'success' || github.ref != 'refs/heads/main') }}
+        runs-on: ubuntu-latest
+        permissions:
+          packages: write
+        concurrency:
+          group: clean-images
+          cancel-in-progress: false
+
+        steps:
+        - name: Keep the 10 newest tagged images
+          uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+          with:
+            package: goal-bot
+            keep-n-tagged: 10
+            delete-untagged: true
+            dry-run: ${{ github.ref != 'refs/heads/main' }}
