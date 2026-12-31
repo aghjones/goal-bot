@@ -54,7 +54,8 @@ def test_media_is_downloaded_once_and_removed(outputs):
 def test_failed_download_is_not_posted(outputs):
     with patch.object(module, "video") as video:
         video.download.return_value = False
-        assert module.post_with_media("Goal", "https://v/1") == {"bluesky": None, "twitter": None}
+        with pytest.raises(module.MediaNotReady):
+            module.post_with_media("Goal", "https://v/1")
         assert module.reply_with_media({"bluesky": {"uri": "u"}}, "Goal",
                                        "https://v/1") == {"bluesky": None}
     outputs["bluesky"].post_with_media.assert_not_called()

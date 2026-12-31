@@ -9,9 +9,11 @@ from src.command.command import Command, Priority
 from src.data.highlight import Highlight
 from src.logger import log
 from src.output import output
+from src.tracker import now
 
 MAX_PARTIAL_ATTEMPTS        : int   = 3
 PARTIAL_RETRY_DELAY_SECONDS : float = 60
+CLIP_RETRY_DELAY_SECONDS    : float = 15
 
 # pylint: disable=too-few-public-methods
 class PostHighlight(Command):
@@ -44,14 +46,32 @@ class PostHighlight(Command):
                 self.highlight.post_id = {}
                 return
 
-            posted = {name: post_id for name, post_id in self.highlight.post_id.items()
-                      if post_id is not None}
+            posted : Dict[str, Optional[Dict[str, str]]] = {
+                name: post_id for name, post_id in self.highlight.post_id.items()
+                if post_id is not None}
             skip = {name: duplicate or name in posted
                     for name, duplicate in output.has_posted_today(text).items()}
-            result = output.post_with_media(text, self.highlight.video, skip)
+            try:
+                result = output.post_with_media(text, self.highlight.video, skip)
+            except output.MediaNotReady:
+                self._wait_for_clip(posted)
+                return
+            self.highlight.waiting_for_clip_since = None
             self._save_result({**result, **posted}, skip)
         finally:
             self.highlight.is_pending = False
+
+
+    def _wait_for_clip(self, posted : Dict[str, Optional[Dict[str, str]]]) -> None:
+        """
+        Come back to this goal soon, leaving the queue free for others. The NHL lists a clip before
+        it has finished uploading, so this is normal and we keep trying for as long as it takes.
+        """
+        self.highlight.retry_at = time.monotonic() + CLIP_RETRY_DELAY_SECONDS
+        self.highlight.post_id = {**posted, "_retry": None}
+
+        if self.highlight.waiting_for_clip_since is None:
+            self.highlight.waiting_for_clip_since = now()
 
 
     def _save_result(self, post_ids : Dict[str, Optional[Dict[str, str]]],

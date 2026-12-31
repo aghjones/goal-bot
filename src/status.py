@@ -33,6 +33,9 @@ COMMAND_FAIL = timedelta(minutes=10)
 GAME_DATA_WARN = timedelta(minutes=2)
 GAME_DATA_FAIL = timedelta(minutes=10)
 
+# New clips are usually ready within a few minutes, but can take over ten.
+CLIP_WARN = timedelta(minutes=20)
+
 POST_FAILURES_FAIL : int = 3
 
 Check = Dict[str, str]
@@ -114,6 +117,21 @@ def _games_check(games : List[GameThread]) -> Check:
     return problem
 
 
+def _clips_check(games : List[GameThread]) -> Check:
+    """
+    Check that goal clips can be downloaded. It is normal to wait a while for a new clip, so this
+    is never treated as a failure.
+    """
+    name    = "Clips"
+    waiting = [since for since in (game.parser.waiting_for_clip_since() for game in games
+                                   if game.is_alive()) if since is not None]
+    if not waiting:
+        return _check(name, OK, "Not waiting for any")
+    age = now() - min(waiting)
+    return _check(name, WARN if age >= CLIP_WARN else OK,
+                  "Waiting for a clip for " + _minutes(age))
+
+
 def _site_check(site : str) -> Check:
     """
     Check that posting to a site works.
@@ -156,7 +174,8 @@ def get_status() -> Dict[str, Any]:
     return {
         "version": _version(),
         "started_at": _iso(tracker.started_at),
-        "checks": [_schedule_check(), _games_check(games), _queue_check(games)]
+        "checks": [_schedule_check(), _games_check(games), _queue_check(games),
+                   _clips_check(games)]
                   + [_site_check(site) for site in sites],
         "facts": facts,
         "errors": [{"time": _iso(error.time), "message": error.message}

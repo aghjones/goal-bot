@@ -3,13 +3,14 @@ Tests for detecting goal corrections and replying to the original posts.
 These run the real Event, Highlight and ContentParser code against fake NHL payloads.
 """
 
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
 
 from src.command.post_highlight import PostHighlight
 from src.command.post_reply import PostReply
-from src.parser.content import ContentParser
+from src.parser.content import ContentParser, MAXIMUM_HOLD_SECONDS
 
 GAME = {
     "homeTeam": {"abbrev": "TBL", "commonName": {"default": "Lightning"}},
@@ -222,3 +223,83 @@ def test_goal_missing_from_the_feed_is_unposted(feed):
 def test_failed_request_is_assumed_to_have_unposted_goals(feed):
     feed.parser.data = {}
     assert feed.parser.has_unposted_goals()
+
+
+FIRST  = _goal(clip="100", home=1, away=0)
+SECOND = _goal(clip="200", time="09:00", home=1, away=1)
+THIRD  = _goal(clip="300", time="11:00", home=2, away=1)
+NOT_READY = {"_retry": None}
+
+
+@pytest.fixture(name="clock")
+def _clock():
+    with patch("src.parser.content.time.monotonic", return_value=1000.0) as clock:
+        yield clock
+
+
+def _clips(commands: list) -> list:
+    return [command.highlight.id for command in commands]
+
+
+def test_goals_are_posted_in_order(feed):
+    first = feed.poll(FIRST, SECOND, THIRD, times=3)
+    assert _clips(first) == [100]
+    first[0].highlight.post_id = dict(IDS)
+    second = feed.poll(FIRST, SECOND, THIRD, times=3)
+    assert _clips(second) == [200]
+    second[0].highlight.post_id = dict(IDS)
+    assert _clips(feed.poll(FIRST, SECOND, THIRD, times=3)) == [300]
+
+
+def test_late_clip_only_holds_up_later_goals_for_so_long(feed, clock):
+    late = feed.poll(FIRST)[0].highlight
+    late.post_id, late.retry_at = dict(NOT_READY), 99999.0
+
+    # The time starts when there is something to hold up, not when the clip was first missing
+    clock.return_value += MAXIMUM_HOLD_SECONDS * 2
+    assert feed.poll(FIRST, SECOND) == []
+    clock.return_value += MAXIMUM_HOLD_SECONDS - 1
+    assert feed.poll(FIRST, SECOND) == []
+    clock.return_value += 1
+    second = feed.poll(FIRST, SECOND)
+    assert _clips(second) == [200]
+    second[0].highlight.post_id = dict(IDS)
+
+    # It has used up its time, so the next goal does not wait for it, but it is still posted
+    third = feed.poll(FIRST, SECOND, THIRD)
+    assert _clips(third) == [300]
+    third[0].highlight.post_id = dict(IDS)
+    late.retry_at = 0.0
+    assert _clips(feed.poll(FIRST, SECOND, THIRD)) == [100]
+
+
+def test_goal_whose_clip_is_not_listed_yet_also_holds_up_later_goals(feed, clock):
+    unlisted = {key: value for key, value in FIRST.items() if key != "highlightClip"}
+    assert feed.poll(unlisted, SECOND, times=2) == []
+    assert _clips(feed.poll(FIRST, SECOND)) == [100]
+    clock.return_value += MAXIMUM_HOLD_SECONDS
+    assert _clips(feed.poll(FIRST, SECOND)) == [200]
+
+
+def test_goal_posted_to_one_site_does_not_hold_up_later_goals(feed):
+    partial = feed.poll(FIRST)[0].highlight
+    partial.post_id, partial.retry_at = {"twitter": {"id": "1"}, "_retry": None}, float("inf")
+    assert _clips(feed.poll(FIRST, SECOND)) == [200]
+
+
+def test_held_goal_is_unposted_and_uses_the_latest_details(feed):
+    first = feed.poll(FIRST, SECOND, state="OFF")[0].highlight
+    first.post_id = dict(IDS)
+    assert feed.parser.has_unposted_goals()
+    corrected = _goal("Tyson Foerster", clip="200", time="09:00", home=1, away=1)
+    commands = feed.poll(FIRST, corrected, state="OFF")
+    assert "Scored by Tyson Foerster" in commands[0].highlight.get_post()
+
+
+def test_longest_wait_for_a_clip_is_reported(feed):
+    highlight = feed.poll(FIRST)[0].highlight
+    assert feed.parser.waiting_for_clip_since() is None
+    highlight.waiting_for_clip_since = datetime(2026, 10, 5, tzinfo=timezone.utc)
+    assert feed.parser.waiting_for_clip_since() == highlight.waiting_for_clip_since
+    highlight.post_id = {"_duplicate": None}
+    assert feed.parser.waiting_for_clip_since() is None
