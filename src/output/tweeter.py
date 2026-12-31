@@ -4,8 +4,9 @@ authenticate, tweet and reply.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
+import html
 import os
 import time
 from os.path import join, dirname, abspath
@@ -32,6 +33,10 @@ TWITTER_POST_RETRY_DELAY_SECONDS = 2
 TWITTER_REQUEST_TIMEOUT_SECONDS = 30
 TWITTER_DUPLICATE_FETCH_PAGE_SIZE = 100
 TWITTER_DUPLICATE_FETCH_MAX_PAGES = 10
+TWITTER_HISTORY_RETRY_SECONDS = 60
+
+# Time to wait before checking whether a tweet was created despite a network error
+TWITTER_CONFIRM_DELAY_SECONDS = 5
 
 
 def is_data_valid(response) -> bool:
@@ -97,19 +102,54 @@ class Tweeter(Outputter):
                                                      self.config.access_token_secret)
         self._configure_client_timeout()
 
-        # Get the account's user ID
-        try:
-            user = self.client.get_user(username=USERNAME)
-            if is_data_valid(user):
-                self.user_id : int = user.data.get("id", 0)
-        except (tweepy.TweepyException, requests.exceptions.RequestException) as err:
-            log.error("Twitter - could not retrieve user: " + str(err))
+        # Today's tweets are loaded when they are first needed, rather than here, so that we include
+        # anything sent by a previous copy of the bot while it was shutting down.
+        self._has_history : bool = False
+        self._history_retry_at : float = 0.0
 
-        # Load recent account posts to prevent duplicates across restarts/re-runs.
-        try:
-            self.posts = self.get_posts_for_reference_day()
-        except (tweepy.TweepyException, requests.exceptions.RequestException) as err:
-            log.error("Twitter - could not retrieve today's posts: " + str(err))
+
+    def _get_user_id(self) -> int:
+        """
+        Return the account's user ID, or zero if it could not be retrieved.
+        """
+        if self.user_id == 0:
+            try:
+                user = self.client.get_user(username=USERNAME)
+                if is_data_valid(user):
+                    self.user_id = user.data.get("id", 0)
+            except (tweepy.TweepyException, requests.exceptions.RequestException) as err:
+                log.error("Twitter - could not retrieve user: " + str(err))
+        return self.user_id
+
+
+    def is_ready(self) -> bool:
+        """
+        Return whether today's tweets have been loaded, trying to load them if not. Twitter limits
+        how often we can ask, so wait a while between attempts.
+        """
+        if not self._has_history and time.monotonic() >= self._history_retry_at:
+            self._history_retry_at = time.monotonic() + TWITTER_HISTORY_RETRY_SECONDS
+            posts = self.get_posts_for_reference_day() if self._get_user_id() != 0 else None
+            if posts is not None:
+                self.posts = posts + self.posts
+                self._has_history = True
+        return self._has_history
+
+
+    def has_posted(self, text: str) -> bool:
+        """
+        Load today's tweets if needed before checking for duplicates.
+        """
+        self.is_ready()
+        return super().has_posted(text)
+
+
+    def has_posted_today(self, query: str = "") -> bool:
+        """
+        Load today's tweets if needed before checking for duplicates.
+        """
+        self.is_ready()
+        return super().has_posted_today(query)
 
 
     def name(self) -> str:
@@ -121,16 +161,15 @@ class Tweeter(Outputter):
 
     def set_duplicate_reference_date(self, value: datetime) -> None:
         """
-        Set the date used to query duplicate history, then refresh cache.
+        Set the date used to query duplicate history, which is reloaded the next time it is needed.
         """
         if value == self.duplicate_reference_date:
             return
 
         self.duplicate_reference_date = value
-        try:
-            self.posts = self.get_posts_for_reference_day()
-        except (tweepy.TweepyException, requests.exceptions.RequestException) as err:
-            log.error("Twitter - could not refresh posts for duplicate checks: " + str(err))
+        self.posts = []
+        self._has_history = False
+        self._history_retry_at = 0.0
 
 
     def _configure_client_timeout(self) -> None:
@@ -158,6 +197,34 @@ class Tweeter(Outputter):
         self.client.session.close()
 
 
+    def _find_created_tweet(self, text: str, since: datetime) -> Optional[Dict[str, str]]:
+        """
+        Look for a tweet that may have been created even though the request failed. If we can't
+        tell, then the history is loaded again before anything else is sent.
+        """
+        time.sleep(TWITTER_CONFIRM_DELAY_SECONDS)
+        self._has_history = False
+        try:
+            tweets = self.client.get_users_tweets(id=self.user_id, start_time=since,
+                                                  max_results=TWITTER_DUPLICATE_FETCH_PAGE_SIZE)
+        except (tweepy.TweepyException, requests.exceptions.RequestException) as err:
+            log.error("Twitter - could not check whether the tweet was created: " + str(err))
+            return None
+
+        self._has_history = True
+        for tweet in tweets.data if is_data_valid(tweets) else []:
+            if self._normalize_tweet(tweet.text) == self._normalize_post_text(text):
+                return {"id": str(tweet.id)}
+        return None
+
+
+    def _normalize_tweet(self, text: str) -> str:
+        """
+        Normalize text returned by Twitter, which escapes characters such as &.
+        """
+        return self._normalize_post_text(html.unescape(text))
+
+
     def _create_tweet_with_retry(self,
                                  text: str,
                                  in_reply_to_tweet_id: Optional[str] = None,
@@ -166,6 +233,8 @@ class Tweeter(Outputter):
         Create a tweet with limited retry for transient connection errors.
         """
         log.info("Twitter - Creating tweet.")
+        # Allow for our clock being slightly ahead
+        since = datetime.now(timezone.utc) - timedelta(seconds=30)
         for attempt in range(1, TWITTER_POST_ATTEMPTS + 1):
             try:
                 log.verbose("Twitter - create_tweet attempt "
@@ -177,8 +246,16 @@ class Tweeter(Outputter):
                 log.info("Twitter - Tweet posted successfully. id=" + result["id"])
                 return result
             except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as err:
-                if attempt == TWITTER_POST_ATTEMPTS:
+                created = self._find_created_tweet(text, since)
+                if created is not None:
+                    log.info("Twitter - Tweet was posted despite a network error. id="
+                             + created["id"])
+                    return created
+
+                if attempt == TWITTER_POST_ATTEMPTS or not self._has_history:
                     log.error("Twitter - network error occurred while tweeting: " + str(err))
+                    # It may still appear, so load the history again before the next attempt
+                    self._has_history = False
                     return None
 
                 log.warning("Twitter - network error while tweeting, retrying.")
@@ -200,6 +277,9 @@ class Tweeter(Outputter):
         result : Optional[Dict[str, str]] = None
 
         log.info("Twitter - Post: " + utils.strip_text(text))
+
+        if not self.is_ready():
+            return None
 
         if len(text) > MAX_LENGTH:
             log.error("Twitter - tweet is longer than the maximum length")
@@ -231,6 +311,9 @@ class Tweeter(Outputter):
 
         if parent.get("id") is None:
             log.error("Twitter - parent post is missing an ID")
+            return None
+
+        if not self.is_ready():
             return None
 
         if len(text) > MAX_LENGTH:
@@ -287,6 +370,9 @@ class Tweeter(Outputter):
 
         log.info("Twitter - Post with media: " + utils.strip_text(text))
 
+        if not self.is_ready():
+            return None
+
         if len(text) > MAX_LENGTH:
             log.error("Twitter - tweet is longer than the maximum length")
             return None
@@ -330,6 +416,9 @@ class Tweeter(Outputter):
             log.error("Twitter - parent post is missing an ID")
             return None
 
+        if not self.is_ready():
+            return None
+
         if len(text) > MAX_LENGTH:
             log.error("Twitter - tweet is longer than the maximum length")
             return None
@@ -357,9 +446,10 @@ class Tweeter(Outputter):
         return result
 
 
-    def get_posts_for_reference_day(self) -> List[str]:
+    def get_posts_for_reference_day(self) -> Optional[List[str]]:
         """
-        Return account tweets from the configured duplicate reference day.
+        Return account tweets from the configured duplicate reference day, or None if any of them
+        could not be retrieved.
         """
         start_time = self.duplicate_reference_date
         # NHL games can cross midnight; include the following day for duplicate checks.
@@ -378,17 +468,17 @@ class Tweeter(Outputter):
                 )
             except tweepy.TweepyException as err:
                 log.error("Twitter - could not query recent tweets: " + str(err))
-                break
+                return None
             except requests.exceptions.RequestException:
                 log.error("Twitter - connection error occurred while retrieving tweets.")
-                break
+                return None
 
             if posts is None:
                 break
 
             if is_data_valid(posts):
                 for post in posts.data:
-                    normalized_text = self._normalize_post_text(post.text)
+                    normalized_text = self._normalize_tweet(post.text)
                     result.append(normalized_text)
 
             meta = getattr(posts, "meta", {}) or {}

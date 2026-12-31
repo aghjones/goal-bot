@@ -51,6 +51,13 @@ class Outputter(ABC):
         Send a reply to the given parent with the specified text and media attachment.
         """
 
+    def is_ready(self) -> bool:
+        """
+        Return whether we know what has already been posted. Nothing may be sent until we do, since
+        it could be a duplicate.
+        """
+        return True
+
     def has_posted_today(self, query : str = "") -> bool:
         """
         Return a boolean indicating whether or not a tweet has been sent today.

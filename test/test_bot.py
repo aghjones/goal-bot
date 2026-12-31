@@ -50,6 +50,7 @@ def test_check_for_updates_clears_threads_before_join(monkeypatch) -> None:
     monkeypatch.setattr(bot.schedule, "get_todays_games", lambda: [12345])
     monkeypatch.setattr(bot.command_queue, "start", lambda: None)
     monkeypatch.setattr(bot.output, "clear_posts", lambda: None)
+    monkeypatch.setattr(bot.output, "start_day", lambda _date: None)
 
     def _stop_after_first_cycle() -> None:
         raise RuntimeError("stop-loop")

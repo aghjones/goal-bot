@@ -9,7 +9,7 @@ import pytest
 import requests
 import tweepy
 
-from src.output.tweeter import TWITTER_POST_ATTEMPTS, Tweeter
+from src.output.tweeter import TWITTER_HISTORY_RETRY_SECONDS, TWITTER_POST_ATTEMPTS, Tweeter
 
 GOAL = "Ottawa goal!\n\nCHI: 0 | OTT: 1\n\n#OTTvsCHI"
 PARENT = {"id": "9"}
@@ -39,15 +39,60 @@ def test_startup_survives_twitter_being_unavailable(client, error):
     client.get_user.side_effect = error
     client.get_users_tweets.side_effect = error
     tweeter = Tweeter()
-    assert tweeter.posts == []
     assert tweeter.name() == "twitter"
+    assert not tweeter.is_ready()
+    assert tweeter.post(GOAL) is None
+    assert tweeter.reply(PARENT, GOAL) is None
+    assert tweeter.post_with_media(GOAL, "v") is None
+    assert tweeter.reply_with_media(PARENT, GOAL, "v") is None
+    client.create_tweet.assert_not_called()
+
+
+def test_history_is_loaded_when_needed_and_retried_after_a_while(client):
+    tweeter = Tweeter()
+    client.get_users_tweets.assert_not_called()
+    page = SimpleNamespace(data=[SimpleNamespace(text="one")], meta={"next_token": "n"})
+    last = SimpleNamespace(data=[SimpleNamespace(text=GOAL)], meta={})
+    client.get_users_tweets.side_effect = [page, tweepy.TweepyException("429"), page, last]
+    with patch("src.output.tweeter.time.monotonic", return_value=1000.0) as clock:
+        # Part of the history is not enough
+        assert not tweeter.is_ready() and not tweeter.is_ready()
+        assert client.get_users_tweets.call_count == 2
+        clock.return_value += TWITTER_HISTORY_RETRY_SECONDS
+        assert tweeter.is_ready()
+    assert tweeter.has_posted_today(GOAL)
+    assert client.get_users_tweets.call_count == 4
+
+
+@pytest.mark.parametrize("text", [GOAL, "Update: A & B"])
+def test_tweet_created_despite_a_timeout_is_found(client, text):
+    tweeter = Tweeter()
+    assert tweeter.is_ready()
+    client.create_tweet.side_effect = requests.exceptions.Timeout("slow")
+    client.get_users_tweets.return_value = SimpleNamespace(
+        data=[SimpleNamespace(text=text.replace("&", "&amp;"), id=8)], meta={})
+    assert tweeter.post(text) == {"id": "8"}
+    client.create_tweet.assert_called_once()
+    assert tweeter.has_posted(text)
+
+
+def test_tweet_is_not_repeated_when_we_cannot_tell_if_it_was_created(client):
+    tweeter = Tweeter()
+    assert tweeter.is_ready()
+    client.create_tweet.side_effect = requests.exceptions.Timeout("slow")
+    client.get_users_tweets.side_effect = tweepy.TweepyException("429")
+    assert tweeter.post(GOAL) is None
+    assert tweeter.post(GOAL) is None
+    client.create_tweet.assert_called_once()
 
 
 def test_history_is_loaded_from_every_page(client):
     client.get_users_tweets.side_effect = [
         SimpleNamespace(data=[SimpleNamespace(text="one")], meta={"next_token": "n"}),
         SimpleNamespace(data=[SimpleNamespace(text="two")], meta={})]
-    assert Tweeter().posts == ["one", "two"]
+    tweeter = Tweeter()
+    assert tweeter.is_ready()
+    assert tweeter.posts == ["one", "two"]
 
 
 def test_post_and_reply(client):

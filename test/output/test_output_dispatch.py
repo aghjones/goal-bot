@@ -61,6 +61,12 @@ def test_failed_download_is_not_posted(outputs):
     outputs["bluesky"].post_with_media.assert_not_called()
 
 
+def test_outputs_without_history_are_not_ready(outputs):
+    assert module.not_ready() == []
+    outputs["twitter"].is_ready.return_value = False
+    assert module.not_ready() == ["twitter"]
+
+
 def test_dry_run_only_prints():
     with patch.object(module, "BlueSky"), patch.object(module, "Tweeter"):
         output = module.Output()

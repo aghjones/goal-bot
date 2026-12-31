@@ -23,6 +23,7 @@ def _run_loop(now, morning):
     Run the loop from DAY until it waits, and return how many days were checked.
     """
     with patch.object(bot, "schedule") as schedule, \
+         patch.object(bot.output, "start_day") as start_day, \
          patch.object(bot, "wait_until_morning", side_effect=_Stop):
         schedule.get_current_date.side_effect = [DAY, now.replace(hour=0), DAY + timedelta(days=1),
                                                  DAY + timedelta(days=1)]
@@ -31,6 +32,7 @@ def _run_loop(now, morning):
         schedule.get_todays_games.return_value = []
         with pytest.raises(_Stop):
             bot.check_for_updates()
+        assert start_day.call_count == schedule.get_todays_games.call_count
         return schedule.get_todays_games.call_count
 
 
