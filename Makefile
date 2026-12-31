@@ -17,7 +17,7 @@ lint:
 
 .PHONY: analyze
 analyze:
-	python -m mypy --ignore-missing-imports main.py src/
+	python -m mypy main.py scripts/ src/ test/
 
 .PHONY: docker-test
 docker-test:

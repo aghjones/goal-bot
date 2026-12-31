@@ -3,6 +3,7 @@ Unit tests for media duplicate handling in output coordinator.
 """
 
 import unittest
+from typing import cast
 from unittest.mock import patch
 
 from src.output import output as output_module
@@ -42,7 +43,8 @@ class TestOutputMediaDuplicates(unittest.TestCase):
     def setUp(self) -> None:
         self.twitter_outputter = _FakeOutputter("twitter")
         self.bluesky_outputter = _FakeOutputter("bluesky")
-        output_module.output._outputters = [self.bluesky_outputter, self.twitter_outputter]
+        output_module.output._outputters = cast(
+            list, [self.bluesky_outputter, self.twitter_outputter])
 
     @patch("src.output.output._download_media_once", return_value="local.mp4")
     @patch("src.output.output._is_remote_media", return_value=False)
