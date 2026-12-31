@@ -75,3 +75,19 @@ def test_wait_until_morning_sleeps_until_next_day_when_at_boundary(monkeypatch) 
     bot.wait_until_morning()
 
     assert paused_until["value"] == boundary + timedelta(days=1)
+
+
+@pytest.mark.parametrize("value,expected", [(None, []), ("0", []), ("120", [120.0]), ("x", [])])
+def test_run_waits_for_the_previous_copy(monkeypatch, value, expected) -> None:
+    """
+    The delay should come before the first schedule check, and be off by default.
+    """
+    calls : list = []
+    if value is None:
+        monkeypatch.delenv("START_DELAY_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("START_DELAY_SECONDS", value)
+    monkeypatch.setattr(bot.pause, "seconds", calls.append)
+    monkeypatch.setattr(bot, "check_for_updates", lambda: calls.append("started"))
+    bot.run()
+    assert calls == expected + ["started"]

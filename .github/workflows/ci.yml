@@ -126,6 +126,9 @@ jobs:
 
         - uses: actions/checkout@v4
 
+        - name: Record the version
+          run: echo "$GITHUB_SHA" > VERSION
+
         - name: Set up Docker Buildx
           uses: docker/setup-buildx-action@v3
 
@@ -142,14 +145,16 @@ jobs:
         - name: Build and push container image to registry
           uses: docker/build-push-action@v6
           with:
+            context: .
             push: true
             tags: ghcr.io/${{ env.REPO }}:${{ github.sha }}
             file: ./Dockerfile
 
+    # Deploys go to Elastic Beanstalk until the repository variable DEPLOY_TARGET is "lightsail".
     deploy:
         needs: build
         runs-on: ubuntu-latest
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && vars.DEPLOY_TARGET != 'lightsail'
         concurrency:
           group: beanstalk-deploy
           cancel-in-progress: false
@@ -175,3 +180,24 @@ jobs:
             region: ca-central-1
             deployment_package: deploy.zip
             use_existing_version_if_available: true
+
+    deploy-lightsail:
+        needs: build
+        runs-on: ubuntu-latest
+        if: github.ref == 'refs/heads/main' && vars.DEPLOY_TARGET == 'lightsail'
+        concurrency:
+          group: lightsail-deploy
+          cancel-in-progress: false
+
+        steps:
+        - uses: actions/checkout@v4
+
+        - name: Install the AWS library
+          run: pip install boto3==1.35.90
+
+        - name: Deploy to AWS
+          env:
+            AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+            AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+            AWS_DEFAULT_REGION: ca-central-1
+          run: python scripts/deploy_lightsail.py goal-bot "ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
