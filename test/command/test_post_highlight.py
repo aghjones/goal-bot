@@ -27,6 +27,34 @@ class _FakeHighlight:
 
 
 class TestPostHighlight(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = patch("src.command.post_highlight.output.not_ready", return_value=[])
+        self.not_ready = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @patch("src.command.post_highlight.tracker")
+    @patch("src.command.post_highlight.output.post_with_media")
+    @patch("src.command.post_highlight.output.has_posted_today")
+    def test_output_that_is_not_ready_is_skipped_until_it_is(self, has_posted_today_mock, post_with_media_mock, tracker_mock):
+        has_posted_today_mock.return_value = {"bluesky": False, "twitter": False}
+        post_with_media_mock.return_value = {"bluesky": {"uri": "u"}, "twitter": None}
+        self.not_ready.return_value = ["twitter"]
+
+        # It never gives up, however long this takes
+        highlight = _FakeHighlight()
+        for _ in range(MAX_PARTIAL_ATTEMPTS * 2):
+            PostHighlight(highlight).execute()
+            self.assertTrue(post_with_media_mock.call_args.args[2]["twitter"])
+            self.assertEqual(highlight.post_id, {"bluesky": {"uri": "u"}, "_retry": None})
+            self.assertGreater(highlight.retry_at, 0)
+        tracker_mock.record_post.assert_called_with("twitter", False)
+
+        self.not_ready.return_value = []
+        post_with_media_mock.return_value = {"bluesky": None, "twitter": {"id": "1"}}
+        PostHighlight(highlight).execute()
+        self.assertEqual(post_with_media_mock.call_args.args[2], {"bluesky": True, "twitter": False})
+        self.assertEqual(highlight.post_id, {"bluesky": {"uri": "u"}, "twitter": {"id": "1"}})
+
     @patch("src.command.post_highlight.output.post_with_media")
     @patch("src.command.post_highlight.output.has_posted_today")
     def test_transient_failure_resets_post_id_for_retry(self, has_posted_today_mock, post_with_media_mock):

@@ -82,6 +82,8 @@ def check_for_updates() -> None:
         log.info("Checking for games today...")
         today : datetime = schedule.get_current_date()
 
+        output.start_day(today)
+
         games : Optional[List[int]] = schedule.get_todays_games()
         tracker.record_schedule(games)
 

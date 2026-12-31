@@ -69,6 +69,10 @@ class TestOutputReferenceDate(unittest.TestCase):
         self.assertIs(output.outputters[0], bluesky_updated)
         self.assertIs(output.outputters[1], twitter_updated)
 
+        # Nothing needs to be loaded again if the date is the same
+        output.set_duplicate_reference_date(target_date)
+        self.assertEqual(mock_tweeter.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

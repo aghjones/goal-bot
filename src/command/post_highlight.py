@@ -3,13 +3,13 @@ This module defines the Post Highlight command.
 """
 
 import time
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from src.command.command import Command, Priority
 from src.data.highlight import Highlight
 from src.logger import log
 from src.output import output
-from src.tracker import now
+from src.tracker import now, tracker
 
 MAX_PARTIAL_ATTEMPTS        : int   = 3
 PARTIAL_RETRY_DELAY_SECONDS : float = 60
@@ -49,7 +49,10 @@ class PostHighlight(Command):
             posted : Dict[str, Optional[Dict[str, str]]] = {
                 name: post_id for name, post_id in self.highlight.post_id.items()
                 if post_id is not None}
-            skip = {name: duplicate or name in posted
+            # This must come before the duplicate check, which is only reliable for outputs that are
+            # ready
+            not_ready = [name for name in output.not_ready() if name not in posted]
+            skip = {name: duplicate or name in posted or name in not_ready
                     for name, duplicate in output.has_posted_today(text).items()}
             try:
                 result = output.post_with_media(text, self.highlight.video, skip)
@@ -58,8 +61,25 @@ class PostHighlight(Command):
                 return
             self.highlight.waiting_for_clip_since = None
             self._save_result({**result, **posted}, skip)
+            if not_ready:
+                self._wait_for_outputs(not_ready)
         finally:
             self.highlight.is_pending = False
+
+
+    def _wait_for_outputs(self, names : List[str]) -> None:
+        """
+        Come back to this goal for the outputs that weren't ready. This doesn't count towards the
+        limit on partial attempts, since nothing was attempted.
+        """
+        log.error("Can't tell what has already been posted, so not posting yet: "
+                  + ", ".join(names))
+        for name in names:
+            tracker.record_post(name, False)
+        self.highlight.retry_at = time.monotonic() + PARTIAL_RETRY_DELAY_SECONDS
+        self.highlight.post_id = {**{name: post_id for name, post_id in
+                                     self.highlight.post_id.items() if post_id is not None},
+                                  "_retry": None}
 
 
     def _wait_for_clip(self, posted : Dict[str, Optional[Dict[str, str]]]) -> None:

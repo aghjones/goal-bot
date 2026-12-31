@@ -116,6 +116,29 @@ def test_history_is_retried_when_it_could_not_be_loaded(api, bluesky):
     assert bluesky.has_posted_today(GOAL)
 
 
+def test_nothing_is_sent_until_the_history_is_loaded(api, bluesky):
+    api.feeds = [requests.exceptions.ConnectionError("down")]
+    assert not bluesky.is_ready()
+    assert bluesky.post(GOAL) is None
+    assert bluesky.reply(PARENT, GOAL) is None
+    assert bluesky.post_with_media(GOAL, "v") is None
+    assert bluesky.reply_with_media(PARENT, GOAL, "v") is None
+    api.feeds = [_response(_feed(GOAL))]
+    assert bluesky.is_ready()
+    assert bluesky.post_with_media(GOAL, "v") is None
+    assert bluesky.reply_with_media(PARENT, GOAL, "v") is None
+    assert api.records == []
+
+
+def test_post_that_appears_late_after_a_timeout_is_not_repeated(api, bluesky):
+    assert bluesky.is_ready()
+    api.create = requests.exceptions.Timeout("slow")
+    assert bluesky.post(GOAL) is None
+    api.feeds = [_response(_feed(GOAL))]
+    assert bluesky.post(GOAL) is None
+    assert len(api.records) == 1
+
+
 def test_post_with_media(api, bluesky):
     assert bluesky.post_with_media(GOAL, "https://video") == {"uri": "new-uri", "cid": "new-cid"}
     assert api.records[0]["embed"]["video"] == {"ref": "blob"}

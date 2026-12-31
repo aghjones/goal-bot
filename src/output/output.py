@@ -80,6 +80,9 @@ class Output:
         """
         Configure outputters to query duplicate history for this date.
         """
+        if value == self._duplicate_reference_date:
+            return
+
         self._duplicate_reference_date = value
         self._configure_outputters()
 
@@ -249,6 +252,20 @@ def _is_remote_media(media: str) -> bool:
     Return True when media is a URL that requires downloading.
     """
     return media.startswith("http://") or media.startswith("https://")
+
+
+def start_day(date: datetime) -> None:
+    """
+    Check for duplicates among the posts from this date from now on.
+    """
+    output.set_duplicate_reference_date(date)
+
+
+def not_ready() -> List[str]:
+    """
+    Return the outputs that can't be used yet, because we don't know what they have already posted.
+    """
+    return [outputter.name() for outputter in output.outputters if not outputter.is_ready()]
 
 
 def has_posted_today(query: str = "") -> Dict[str, bool]:
