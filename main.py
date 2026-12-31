@@ -9,7 +9,6 @@ import logging
 import signal
 import sys
 
-from os import path
 from flask import Flask
 from waitress import serve
 
@@ -17,6 +16,8 @@ from src import logger
 from src import schedule
 from src import bot
 from src import health
+from src import log_page
+from src import status
 from src.output.output import output
 
 app = Flask(__name__)
@@ -30,11 +31,7 @@ def home():
     """
     Front-end of the web application.
     """
-    if not path.exists ("bot.log"):
-        return ""
-
-    with open("bot.log", encoding="utf-8") as log_file:
-        return "<xmp>" + log_file.read() + "</xmp>"
+    return "The goal bot is running."
 
 def shutdown(_signum, _frame):
     """
@@ -45,6 +42,8 @@ def shutdown(_signum, _frame):
 
 
 health.register_health_route(app)
+status.register_status_route(app)
+log_page.register_log_route(app)
 
 signal.signal(signal.SIGTERM, shutdown)
 
@@ -82,4 +81,5 @@ if __name__ == '__main__':
     health.start_health_watchdog()
 
     # Run the front-end web application
-    serve(app, host="0.0.0.0", port=5000, _quiet=True)
+    # Slow health checks can each hold a thread, so keep enough of them for the status page.
+    serve(app, host="0.0.0.0", port=5000, threads=12, _quiet=True)

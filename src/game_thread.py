@@ -30,6 +30,8 @@ class GameThread(Thread):
         self.game_data  : Optional[GameData] = GameDataParser(self.game_id).parse()
         self.start_time : datetime           = datetime.now(timezone.utc)
         self.parser     : ContentParser      = ContentParser(self.game_id, self.start_time)
+        self.is_complete  : bool               = False # Set when we finish following the game
+        self.last_data_at : Optional[datetime] = None
         Thread.__init__(self)
 
 
@@ -74,6 +76,8 @@ class GameThread(Thread):
         """
         try:
             self.parser.parse()
+            if self.parser.data:
+                self.last_data_at = datetime.now(timezone.utc)
         except Exception: # pylint: disable=broad-exception-caught
             self._log_exception("parsing highlights")
 
@@ -117,6 +121,7 @@ class GameThread(Thread):
 
             # Continue checking for late highlights after the game has ended
             self._parse_postgame()
+            self.is_complete = True
             log.info("Game " + str(self.game_id) + ": Parsing complete.")
 
         else:

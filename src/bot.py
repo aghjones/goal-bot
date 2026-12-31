@@ -16,6 +16,7 @@ from src.logger import log
 from src.output import output
 from src.parser.content import ContentParser
 from src.thread_list import ThreadList
+from src.tracker import tracker
 
 threads : ThreadList = ThreadList()
 
@@ -68,6 +69,7 @@ def check_for_updates() -> None:
         today : datetime = schedule.get_current_date()
 
         games : Optional[List[int]] = schedule.get_todays_games()
+        tracker.record_schedule(games)
 
         # Create a thread for each of today's games
         if games:

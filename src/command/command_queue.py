@@ -4,9 +4,10 @@ This module defines the command queue class.
 
 import traceback
 
+from datetime import datetime, timezone
 from enum import Enum
 from threading import Condition, Thread
-from typing import Optional, List
+from typing import Optional, List, Tuple
 
 from src.command.command import Command, Priority
 from src.logger import log
@@ -48,6 +49,8 @@ class CommandQueue:
         self.state : State = State.STOPPED
         self.condition : Condition = Condition()
         self.worker_thread : Optional[Thread] = None
+        # The name and start time of the command being executed, for the status page
+        self.current : Optional[Tuple[str, datetime]] = None
 
 
     def enqueue(self, command : Command):
@@ -132,6 +135,7 @@ class CommandQueue:
         command server and leave every subsequent command (including health
         checks) unprocessed.
         """
+        self.current = (command.name, datetime.now(timezone.utc))
         try:
             command.execute()
         except ShutdownException:
@@ -139,6 +143,8 @@ class CommandQueue:
         except Exception: # pylint: disable=broad-exception-caught
             log.error("Command '" + command.name + "' raised an exception:\n"
                       + traceback.format_exc())
+        finally:
+            self.current = None
 
 
     def wait_for_command(self) -> Optional[Command]:

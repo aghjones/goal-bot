@@ -160,7 +160,9 @@ jobs:
             lfs: 'true'
 
         - name: Generate Deployment Package
-          run: zip -r deploy.zip . -x "*.git*" -x "*test*"
+          run: |
+            echo "$GITHUB_SHA" > VERSION
+            zip -r deploy.zip . -x "*.git*" -x "*test*"
 
         - name: Deploy to AWS
           uses: einaregilsson/beanstalk-deploy@v14
