@@ -75,7 +75,7 @@ if __name__ == '__main__':
         sys.exit(0)
 
     # Run the twitter bot in the background
-    bot_thread = threading.Thread (target = bot.check_for_updates, daemon = True)
+    bot_thread = threading.Thread (target = bot.run, daemon = True)
     bot_thread.start()
 
     health.start_health_watchdog()

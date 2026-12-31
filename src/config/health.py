@@ -20,7 +20,10 @@ class HealthConfig:
     watchdog_startup_delay_seconds: float
 
 
-def _get_float_env(name: str, default: float) -> float:
+def get_float_env(name: str, default: float) -> float:
+    """
+    Read a number from an environment variable, using the default if it is missing or invalid.
+    """
     value = os.getenv(name)
     if value is None:
         return default
@@ -60,9 +63,9 @@ def load_health_config() -> HealthConfig:
     Load health configuration from environment variables.
     """
     return HealthConfig(
-        timeout_seconds=_get_float_env("HEALTH_TIMEOUT_SECONDS", 90.0),
+        timeout_seconds=get_float_env("HEALTH_TIMEOUT_SECONDS", 90.0),
         watchdog_enabled=_get_bool_env("HEALTH_WATCHDOG_ENABLED", False),
-        watchdog_interval_seconds=_get_float_env("HEALTH_WATCHDOG_INTERVAL_SECONDS", 30.0),
+        watchdog_interval_seconds=get_float_env("HEALTH_WATCHDOG_INTERVAL_SECONDS", 30.0),
         watchdog_failures=_get_int_env("HEALTH_WATCHDOG_FAILURES", 3),
-        watchdog_startup_delay_seconds=_get_float_env("HEALTH_WATCHDOG_STARTUP_DELAY_SECONDS", 0.0),
+        watchdog_startup_delay_seconds=get_float_env("HEALTH_WATCHDOG_STARTUP_DELAY_SECONDS", 0.0),
     )

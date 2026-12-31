@@ -11,6 +11,7 @@ from src import schedule
 from src.command.command_queue import command_queue, State, Shutdown
 from src.command.check_game_status import CheckGameStatus
 from src.command.check_health import CheckHealth
+from src.config.health import get_float_env
 from src.game_thread import GameThread
 from src.logger import log
 from src.output import output
@@ -54,6 +55,19 @@ def check_health(timeout : float = 1.0) -> bool:
     command_queue.enqueue(health_check)
     result = health_check.event.wait(timeout)
     return result
+
+
+def run() -> None:
+    """
+    Start following games. Some hosts keep the old copy of the bot running until the new one is
+    ready. START_DELAY_SECONDS makes the new copy wait until the old one is gone, so that they
+    don't both post the same goal.
+    """
+    delay : float = get_float_env("START_DELAY_SECONDS", 0.0)
+    if delay > 0:
+        log.info(f"Waiting {delay:g} seconds for the previous copy of the bot to stop")
+        pause.seconds(delay)
+    check_for_updates()
 
 
 def check_for_updates() -> None:
