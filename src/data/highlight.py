@@ -2,6 +2,7 @@
 This module defines a highlight object.
 """
 
+from datetime import datetime
 from typing import Dict, Optional
 
 from src.data.event import Event
@@ -31,9 +32,10 @@ class Highlight:
         self.post_id   : Dict[str, Optional[Dict[str, str]]] = {}
         self.is_pending: bool                = False
 
-        # Used to retry when only some of the outputs were posted to successfully
+        # Used to retry when the clip is not ready, or when only some of the outputs were posted to
         self.partial_attempts : int   = 0
         self.retry_at         : float = 0.0
+        self.waiting_for_clip_since : Optional[datetime] = None
 
         if self.game_data:
             self.event = EventParser(self.game_id, self.goal_id).parse()

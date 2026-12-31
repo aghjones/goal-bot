@@ -4,7 +4,7 @@ This module contains functions for downloading, trimming, and normalizing videos
 
 import os
 import time
-import urllib
+import urllib.error
 from typing import Optional
 
 from moviepy.video.io.ffmpeg_tools import ffmpeg_extract_subclip
@@ -21,14 +21,15 @@ os.environ.setdefault("IMAGEIO_FFMPEG_EXE", FFMPEG_PATH)
 MAXIMUM_DURATION=100 # seconds
 MAXIMUM_SIZE=100000000 # bytes
 
-DOWNLOAD_RETRY_DELAY_SECONDS = 10
 DELETE_RETRY_ATTEMPTS = 5
 DELETE_RETRY_DELAY_SECONDS = 0.5
 
 
-def download_file(url : str, filename : str) -> bool:
+def download(url : str, filename : str) -> bool:
     """
-    Download the .mp4 from the given URL.
+    Download the .mp4 from the given URL. This only tries once, because it is called from the
+    command queue and waiting here would hold up every other post.
+    Returns true when a file was downloaded successfully.
     """
     options = {
         "outtmpl": filename,
@@ -42,32 +43,10 @@ def download_file(url : str, filename : str) -> bool:
         try:
             ydl.download([url])
             return True
-        except urllib.error.HTTPError:
-            log.error("HTTP error occurred while attempting download.")
-        except ExtractorError:
-            log.error("Extractor error occurred while attempting download.")
-        except DownloadError:
-            log.error("Download error occurred while attempting download.")
+        except (urllib.error.HTTPError, ExtractorError, DownloadError) as err:
+            # This is normal for a new clip, since the NHL lists it before it can be played.
+            log.info("Video is not ready yet: " + url + " - " + str(err))
     return False
-
-def download(url : str, filename : str) -> bool:
-    """
-    Download the .mp4 from the given URL. Retry up to five times if the download fails.
-    Returns true when a file was downloaded successfully.
-    """
-    is_downloaded : bool = False
-    max_attempts  : int  = 5
-
-    # Attempt to download until the download is successful. Give up if we exceed the maximum
-    # number of attempts.
-    log.info("Attempting download from url: " + url)
-    for _ in range(max_attempts):
-        is_downloaded = download_file(url, filename)
-        if is_downloaded:
-            break
-        time.sleep(DOWNLOAD_RETRY_DELAY_SECONDS)
-
-    return is_downloaded
 
 
 def trim(file : str, start : float, end : float) -> str:

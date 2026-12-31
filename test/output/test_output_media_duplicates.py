@@ -79,10 +79,9 @@ class TestOutputMediaDuplicates(unittest.TestCase):
     def test_post_with_media_missing_local_file_skips_all_outputs(self, _remote_mock, download_mock):
         media = "missing.mp4"
 
-        result = output_module.post_with_media("Minnesota goal", media)
+        with self.assertRaises(output_module.MediaNotReady):
+            output_module.post_with_media("Minnesota goal", media)
 
-        self.assertIsNone(result.get("twitter"))
-        self.assertIsNone(result.get("bluesky"))
         self.assertEqual(self.twitter_outputter.post_with_media_calls, 0)
         self.assertEqual(self.bluesky_outputter.post_with_media_calls, 0)
         download_mock.assert_called_once()

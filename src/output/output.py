@@ -18,6 +18,12 @@ from src.tracker import tracker
 from src import utils
 
 
+class MediaNotReady(Exception):
+    """
+    Raised when the media for a post can't be downloaded yet, so nothing was sent to any output.
+    """
+
+
 class Output:
     """
     This class defines the output method to be used and any internal state of the
@@ -113,6 +119,7 @@ def post_with_media(
 ) -> Dict[str, Optional[Dict[str, str]]]:
     """
     Send a post with the specified text and media.
+    Raises MediaNotReady if the media can't be downloaded yet.
     """
     post_ids : Dict[str, Optional[Dict[str, str]]] = {}
     outputters_to_send: List[Outputter] = []
@@ -140,10 +147,7 @@ def post_with_media(
     downloaded_media = _download_media_once(media)
 
     if media and downloaded_media is None and not output.dry_run:
-        for outputter in outputters_to_send:
-            post_ids[outputter.name()] = None
-            tracker.record_post(outputter.name(), False)
-        return post_ids
+        raise MediaNotReady(media)
 
     try:
         media_source = downloaded_media if downloaded_media is not None else media
@@ -235,7 +239,6 @@ def _download_media_once(media: str) -> Optional[str]:
     log.info("Attempting shared download from url: " + media)
 
     if not video.download(media, filename):
-        log.error("Shared media download failed. Skipping media post for all outputters.")
         return None
 
     return filename

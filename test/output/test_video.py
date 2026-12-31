@@ -11,26 +11,23 @@ from yt_dlp.utils import DownloadError, ExtractorError
 from src.output import video
 
 
-@pytest.fixture(autouse=True)
-def _no_sleep():
-    with patch("src.output.video.time.sleep"):
-        yield
+@pytest.fixture(name="sleep", autouse=True)
+def _sleep():
+    with patch("src.output.video.time.sleep") as sleep:
+        yield sleep
 
 
 @pytest.mark.parametrize("error,expected", [
-    (None, True), (DownloadError("x"), False), (ExtractorError("x"), False)])
-def test_download_file(error, expected):
+    (None, True), (DownloadError("not ready"), False), (ExtractorError("not ready"), False)])
+def test_download_tries_once_and_logs_the_reason(sleep, error, expected):
     with patch("src.output.video.yt_dlp.YoutubeDL") as downloader:
-        downloader.return_value.__enter__.return_value.download.side_effect = error
-        assert video.download_file("url", "file") is expected
-
-
-def test_download_retries_then_gives_up():
-    with patch("src.output.video.download_file", side_effect=[False, True]):
-        assert video.download("url", "file")
-    with patch("src.output.video.download_file", return_value=False) as download:
-        assert not video.download("url", "file")
-    assert download.call_count == 5
+        download = downloader.return_value.__enter__.return_value.download
+        download.side_effect = error
+        with patch.object(video.log, "info") as info:
+            assert video.download("url", "file") is expected
+    download.assert_called_once()
+    sleep.assert_not_called()
+    assert expected or "not ready" in info.call_args.args[0]
 
 
 def test_duration_comes_from_the_video_track():

@@ -7,6 +7,7 @@ from unittest.mock import patch
 from typing import Dict, Optional
 
 from src.command.post_highlight import MAX_PARTIAL_ATTEMPTS, PostHighlight
+from src.output.output import MediaNotReady
 
 
 class _FakeHighlight:
@@ -16,6 +17,7 @@ class _FakeHighlight:
         self.is_pending = False
         self.partial_attempts = 0
         self.retry_at = 0.0
+        self.waiting_for_clip_since = None
 
     def get_post(self):
         return "Goal text\n\nColorado: 3 Minnesota: 2"
@@ -105,6 +107,30 @@ class TestPostHighlight(unittest.TestCase):
             duplicate_status,
         )
         self.assertFalse(highlight.is_pending)
+
+    @patch("src.command.post_highlight.output.post_with_media")
+    @patch("src.command.post_highlight.output.has_posted_today")
+    def test_clip_that_is_not_ready_is_retried_later(self, has_posted_today_mock, post_with_media_mock):
+        has_posted_today_mock.return_value = {"bluesky": False, "twitter": False}
+        post_with_media_mock.side_effect = MediaNotReady
+
+        highlight = _FakeHighlight()
+        PostHighlight(highlight).execute()
+        self.assertEqual(highlight.post_id, {"_retry": None})
+        self.assertGreater(highlight.retry_at, 0)
+        self.assertFalse(highlight.is_pending)
+
+        # The wait is measured from the first attempt
+        since = highlight.waiting_for_clip_since
+        self.assertIsNotNone(since)
+        PostHighlight(highlight).execute()
+        self.assertIs(highlight.waiting_for_clip_since, since)
+
+        post_with_media_mock.side_effect = None
+        post_with_media_mock.return_value = {"bluesky": {"uri": "u"}, "twitter": {"id": "1"}}
+        PostHighlight(highlight).execute()
+        self.assertEqual(highlight.post_id, post_with_media_mock.return_value)
+        self.assertIsNone(highlight.waiting_for_clip_since)
 
 
 if __name__ == "__main__":

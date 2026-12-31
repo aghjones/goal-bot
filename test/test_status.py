@@ -36,6 +36,7 @@ def _game(alive=True, complete=False, started=True, data_age=timedelta(0)) -> Ma
     game.has_started.return_value = started
     game.game_data.date = now() - timedelta(hours=1)
     game.last_data_at = now() - data_age
+    game.parser.waiting_for_clip_since.return_value = None
     return game
 
 
@@ -151,9 +152,19 @@ def test_posting_failures_are_counted_for_each_site(tracker):
         assert tracker.site("twitter").last_success is not None
         tracker.record_post("bluesky", True)
         assert _check("Bluesky")["state"] == "ok"
-        with patch.object(output_module, "_download_media_once", return_value=None):
+        with patch.object(output_module, "_download_media_once", return_value=None), \
+             pytest.raises(output_module.MediaNotReady):
             output_module.post_with_media("text", "http://clip", skip)
-        assert _check("Twitter")["state"] == "warn"
+        assert _check("Bluesky")["state"] == _check("Twitter")["state"] == "ok"
+
+
+@pytest.mark.parametrize("minutes,alive,state", [
+    (11, True, "ok"), (21, True, "warn"), (21, False, "ok")])
+def test_clips(minutes, alive, state):
+    assert _check("Clips", [_game()])["detail"] == "Not waiting for any"
+    late = _game(alive=alive)
+    late.parser.waiting_for_clip_since.return_value = now() - timedelta(minutes=minutes)
+    assert _check("Clips", [_game(), late])["state"] == state
 
 
 def test_errors_are_kept_newest_first(tracker):

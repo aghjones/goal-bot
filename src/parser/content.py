@@ -4,7 +4,7 @@ This module handles parsing of the JSON content data.
 
 import time
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from src.command.command_queue import command_queue
 from src.command.post_highlight import PostHighlight
@@ -20,6 +20,10 @@ GAME_CENTER_URL : str = "https://api-web.nhle.com/v1/gamecenter/"
 # Goal corrections are only posted while the game is in one of these states.
 IN_PROGRESS_STATES = ("LIVE", "CRIT")
 
+# Goals are posted in order, but a goal that isn't ready can only hold up the later goals in its
+# game for this long in total.
+MAXIMUM_HOLD_SECONDS : float = 5 * 60
+
 class ContentParser(Parser):
     """
     This class defines the parser for the live feed data.
@@ -31,25 +35,47 @@ class ContentParser(Parser):
         self.highlight_list : HighlightList = HighlightList()
         self.start_time     : datetime = start_time
         self.unconfirmed_updates : Dict[int, str] = {}
+        # When each goal first held up a later one, by goal number
+        self.holding_since : Dict[int, float] = {}
 
 
-    def _process_new_highlight(self, highlight: Highlight) -> None:
+    def _must_wait(self, highlight: Highlight, unposted: List[int]) -> bool:
         """
-        Process a newly discovered highlight.
+        Return whether a goal that is ready to post should wait for the earlier unposted goals.
+        """
+        current = time.monotonic()
+        waiting_for = []
+        for goal_number in unposted:
+            if goal_number not in self.holding_since:
+                log.info("Highlight " + str(highlight.id) + " is waiting for goal "
+                         + str(goal_number) + " of game " + str(self.game_id))
+                self.holding_since[goal_number] = current
+            if current - self.holding_since[goal_number] < MAXIMUM_HOLD_SECONDS:
+                waiting_for.append(goal_number)
+        return len(waiting_for) > 0
+
+
+    def _process_new_highlight(self, highlight: Highlight, unposted: List[int]) -> None:
+        """
+        Process a newly discovered highlight, given the earlier goals that are not posted yet.
         """
         log.info("Adding highlight to list: " + str(highlight.id))
         self.highlight_list.add(highlight)
 
         if highlight.event is not None:
+            if self._must_wait(highlight, unposted):
+                return
             highlight.post_id = {"_queued": None}
             command_queue.enqueue(PostHighlight(highlight))
         else:
             log.error("Highlight event is none. Could not enqueue.")
 
 
-    def _process_existing_highlight(self, highlight: Highlight, previous: Highlight) -> None:
+    def _process_existing_highlight(self, highlight: Highlight, previous: Highlight,
+                                    unposted: List[int]) -> None:
         """
-        Process an existing highlight (retry or update).
+        Process an existing highlight (post, retry or update), given the earlier goals that are not
+        posted yet.
         """
         if self._is_post_terminal(previous):
             self._process_update(highlight, previous)
@@ -72,7 +98,10 @@ class ContentParser(Parser):
             previous.post_id = {**posted, "_duplicate": None}
             return
 
-        log.info("Retrying highlight post: " + str(highlight.id))
+        if not posted and self._must_wait(previous, unposted):
+            return
+
+        log.info("Queueing highlight post: " + str(highlight.id))
         previous.post_id = {**posted, "_queued": None}
         command_queue.enqueue(PostHighlight(previous))
 
@@ -140,10 +169,12 @@ class ContentParser(Parser):
         if scoring_data is None:
             return
 
+        unposted: List[int] = []
         for period in scoring_data:
             for goal in period.get("goals", {}):
 
                 if "highlightClip" not in goal:
+                    unposted.append(self._goal_number(goal))
                     continue
 
                 try:
@@ -154,9 +185,33 @@ class ContentParser(Parser):
 
                 previous = self._find_existing(highlight)
                 if previous is None:
-                    self._process_new_highlight(highlight)
+                    self._process_new_highlight(highlight, unposted)
+                    previous = highlight
                 else:
-                    self._process_existing_highlight(highlight, previous)
+                    self._process_existing_highlight(highlight, previous, unposted)
+
+                if not self._is_post_terminal(previous) and not self._posted_ids(previous):
+                    unposted.append(self._goal_number(goal))
+
+
+    def waiting_for_clip_since(self) -> Optional[datetime]:
+        """
+        Return when we started waiting for the clip that has taken the longest to become ready, or
+        None if we aren't waiting for any.
+        """
+        times = [highlight.waiting_for_clip_since
+                 for highlight in list(self.highlight_list.highlights.values())
+                 if highlight.waiting_for_clip_since is not None
+                 and not self._is_post_terminal(highlight)]
+        return min(times, default=None)
+
+
+    @staticmethod
+    def _goal_number(goal: Dict[str, Any]) -> int:
+        """
+        Return the position of this goal in the game, starting from one.
+        """
+        return int(goal.get("homeScore", 0)) + int(goal.get("awayScore", 0))
 
 
     def has_unposted_goals(self) -> bool:
