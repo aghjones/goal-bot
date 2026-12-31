@@ -12,7 +12,7 @@ from src.output.output import Output
 class _FakeConfiguredOutputter:
     def __init__(self, name: str) -> None:
         self._name = name
-        self.reference_dates = []
+        self.reference_dates: list = []
 
     def name(self) -> str:
         return self._name

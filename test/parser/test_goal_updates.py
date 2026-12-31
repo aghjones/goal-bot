@@ -3,6 +3,7 @@ Tests for detecting goal corrections and replying to the original posts.
 These run the real Event, Highlight and ContentParser code against fake NHL payloads.
 """
 
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -45,7 +46,7 @@ class _Feed:
     def __init__(self) -> None:
         self.data: dict = {}
         self.commands: list = []
-        self.parser = ContentParser(2026020040, None)
+        self.parser = ContentParser(2026020040, datetime(2026, 10, 5, 23, tzinfo=timezone.utc))
 
     def poll(self, *goals, state="LIVE", times=1) -> list:
         """
