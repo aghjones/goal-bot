@@ -7,7 +7,7 @@ while a goal is being posted.
 
 import os
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src import bot
 from src.access import dashboard_only
@@ -164,8 +164,19 @@ def get_status() -> Dict[str, Any]:
     }
 
 
+def get_up() -> Tuple[str, int]:
+    """
+    Return only whether the bot has a problem. This page is public, for uptime monitoring services,
+    so it must not say what the problem is.
+    """
+    if any(check["state"] == FAIL for check in get_status()["checks"]):
+        return "Problem", 503
+    return "OK", 200
+
+
 def register_status_route(app) -> None:
     """
-    Register the status page on the given Flask app.
+    Register the status pages on the given Flask app.
     """
     app.add_url_rule("/status", endpoint="status", view_func=dashboard_only(get_status))
+    app.add_url_rule("/up", endpoint="up", view_func=get_up)

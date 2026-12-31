@@ -54,6 +54,19 @@ def test_status_page_is_json(monkeypatch):
     assert {"version", "started_at", "checks", "facts", "errors"} == set(response.json)
 
 
+def test_public_page_only_says_whether_there_is_a_problem(tracker):
+    app = Flask(__name__)
+    status.register_status_route(app)
+    client = app.test_client()
+    tracker.record_schedule([1])
+    tracker.record_post("twitter", False)
+    response = client.get("/up")
+    assert (response.status_code, response.text) == (200, "OK")
+    tracker.record_schedule(None)
+    response = client.get("/up")
+    assert (response.status_code, response.text) == (503, "Problem")
+
+
 def test_version_comes_from_the_deploy(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert status.get_status()["version"] == "dev"
