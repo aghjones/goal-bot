@@ -137,8 +137,8 @@ def post_with_media(
         )
 
         if has_posted:
-            log.warning(outputter.name().capitalize()
-                        + " - Skipping duplicate post: " + short_text)
+            log.info(outputter.name().capitalize()
+                     + " - Skipping duplicate post: " + short_text)
             post_ids[outputter_name] = None
             continue
         outputters_to_send.append(outputter)
@@ -184,8 +184,8 @@ def reply_with_media(
             continue
 
         if outputter.has_posted(text):
-            log.warning(outputter.name().capitalize()
-                        + " - Skipping duplicate post: " + short_text)
+            log.info(outputter.name().capitalize()
+                     + " - Skipping duplicate post: " + short_text)
             post_ids[outputter.name()] = None
             continue
 

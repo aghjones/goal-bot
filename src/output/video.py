@@ -3,9 +3,10 @@ This module contains functions for downloading, trimming, and normalizing videos
 """
 
 import os
+import shutil
 import time
 import urllib.error
-from typing import Optional
+from typing import List, Optional
 
 from moviepy.video.io.ffmpeg_tools import ffmpeg_extract_subclip
 import imageio_ffmpeg
@@ -15,8 +16,14 @@ from yt_dlp.utils import DownloadError, ExtractorError
 
 from src.logger import log
 
-FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
+# This can be just "ffmpeg" when it is installed on the system, but yt-dlp needs the full path
+FFMPEG_NAME = imageio_ffmpeg.get_ffmpeg_exe()
+FFMPEG_PATH = shutil.which(FFMPEG_NAME) or FFMPEG_NAME
 os.environ.setdefault("IMAGEIO_FFMPEG_EXE", FFMPEG_PATH)
+
+# The 1080p video and its audio are separate, so they have to be joined. If that doesn't work, use
+# the single 720p file, or join whatever there is.
+VIDEO_FORMATS = ("bestvideo[height=1080]+bestaudio", "best/bestvideo+bestaudio")
 
 MAXIMUM_DURATION=100 # seconds
 MAXIMUM_SIZE=100000000 # bytes
@@ -27,25 +34,35 @@ DELETE_RETRY_DELAY_SECONDS = 0.5
 
 def download(url : str, filename : str) -> bool:
     """
-    Download the .mp4 from the given URL. This only tries once, because it is called from the
-    command queue and waiting here would hold up every other post.
+    Download the .mp4 from the given URL, in 1080p if possible. This only tries each format once,
+    because it is called from the command queue and waiting here would hold up every other post.
     Returns true when a file was downloaded successfully.
     """
     options = {
         "outtmpl": filename,
+        "merge_output_format": "mp4",
         "quiet": True,
         "noplaylist": True,
         "retries": 3,
+        "fragment_retries": 3,
+        # Otherwise a video with missing parts counts as a success
+        "skip_unavailable_fragments": False,
         "ffmpeg_location": FFMPEG_PATH,
     }
 
-    with yt_dlp.YoutubeDL(options) as ydl:
-        try:
-            ydl.download([url])
-            return True
-        except (urllib.error.HTTPError, ExtractorError, DownloadError) as err:
-            # This is normal for a new clip, since the NHL lists it before it can be played.
-            log.info("Video is not ready yet: " + url + " - " + str(err))
+    errors : List[str] = []
+    for video_format in VIDEO_FORMATS:
+        with yt_dlp.YoutubeDL({**options, "format": video_format}) as ydl:
+            try:
+                ydl.download([url])
+                if errors:
+                    log.info("Video is not available in 1080p: " + url + " - " + errors[0])
+                return True
+            except (urllib.error.HTTPError, ExtractorError, DownloadError) as err:
+                errors.append(str(err))
+
+    # This is normal for a new clip, since the NHL lists it before it can be played.
+    log.info("Video is not ready yet: " + url + " - " + errors[-1])
     return False
 
 

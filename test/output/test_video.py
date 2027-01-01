@@ -2,6 +2,8 @@
 Tests for video handling.
 """
 
+import importlib
+import os
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -17,17 +19,46 @@ def _sleep():
         yield sleep
 
 
-@pytest.mark.parametrize("error,expected", [
-    (None, True), (DownloadError("not ready"), False), (ExtractorError("not ready"), False)])
-def test_download_tries_once_and_logs_the_reason(sleep, error, expected):
+@pytest.mark.parametrize("errors,formats,expected", [
+    ([None], 1, True),
+    ([DownloadError("no 1080p"), None], 2, True),
+    ([DownloadError("no 1080p"), DownloadError("not ready")], 2, False),
+    ([ExtractorError("not ready"), ExtractorError("not ready")], 2, False)])
+def test_download_tries_each_format_once(sleep, errors, formats, expected):
     with patch("src.output.video.yt_dlp.YoutubeDL") as downloader:
         download = downloader.return_value.__enter__.return_value.download
-        download.side_effect = error
+        download.side_effect = errors
         with patch.object(video.log, "info") as info:
             assert video.download("url", "file") is expected
-    download.assert_called_once()
+    assert ([call.args[0]["format"] for call in downloader.call_args_list]
+            == list(video.VIDEO_FORMATS[:formats]))
     sleep.assert_not_called()
-    assert expected or "not ready" in info.call_args.args[0]
+    if not expected:
+        info.assert_called_once()
+        assert info.call_args.args[0].startswith("Video is not ready yet: url - not ready")
+    elif formats > 1:
+        info.assert_called_once_with("Video is not available in 1080p: url - no 1080p")
+
+
+def test_download_can_join_separate_video_and_audio():
+    with patch("src.output.video.yt_dlp.YoutubeDL") as downloader:
+        video.download("url", "file.mp4")
+    options = downloader.call_args.args[0]
+    assert os.path.isfile(options["ffmpeg_location"])
+    assert options["format"] == "bestvideo[height=1080]+bestaudio"
+    assert options["merge_output_format"] == "mp4"
+    # A video with missing parts must not count as a success
+    assert options["skip_unavailable_fragments"] is False
+
+
+def test_system_ffmpeg_is_given_as_a_full_path():
+    try:
+        with patch("imageio_ffmpeg.get_ffmpeg_exe", return_value="ffmpeg"), \
+             patch("shutil.which", return_value="/usr/bin/ffmpeg"):
+            importlib.reload(video)
+            assert video.FFMPEG_PATH == "/usr/bin/ffmpeg"
+    finally:
+        importlib.reload(video)
 
 
 def test_duration_comes_from_the_video_track():

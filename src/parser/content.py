@@ -14,6 +14,7 @@ from src.highlight_list import HighlightList
 from src.logger import log
 from src.output import output
 from src.parser.parser import Parser
+from src.utils import strip_text
 
 GAME_CENTER_URL : str = "https://api-web.nhle.com/v1/gamecenter/"
 
@@ -95,6 +96,8 @@ class ContentParser(Parser):
         # Check if ready for retry
         retry_text: Optional[str] = previous.get_post()
         if retry_text is not None and self._is_duplicate_on_all_outputs(retry_text):
+            log.info("Highlight " + str(highlight.id) + " has already been posted: "
+                     + strip_text(retry_text))
             previous.post_id = {**posted, "_duplicate": None}
             return
 

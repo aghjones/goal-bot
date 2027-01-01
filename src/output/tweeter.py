@@ -286,7 +286,7 @@ class Tweeter(Outputter):
             return None
 
         if self.has_posted(text):
-            log.warning("Twitter - Skipping duplicate post: " + utils.strip_text(text))
+            log.info("Twitter - Skipping duplicate post: " + utils.strip_text(text))
             return None
 
         result = self._create_tweet_with_retry(text=text)
@@ -321,7 +321,7 @@ class Tweeter(Outputter):
             return None
 
         if self.has_posted(text):
-            log.warning("Twitter - Skipping duplicate post: " + utils.strip_text(text))
+            log.info("Twitter - Skipping duplicate post: " + utils.strip_text(text))
             return None
 
         result = self._create_tweet_with_retry(text=text,
@@ -378,7 +378,7 @@ class Tweeter(Outputter):
             return None
 
         if self.has_posted(text):
-            log.warning("Twitter - Skipping duplicate post: " + utils.strip_text(text))
+            log.info("Twitter - Skipping duplicate post: " + utils.strip_text(text))
             return None
 
         try:
@@ -424,7 +424,7 @@ class Tweeter(Outputter):
             return None
 
         if self.has_posted(text):
-            log.warning("Twitter - Skipping duplicate post: " + utils.strip_text(text))
+            log.info("Twitter - Skipping duplicate post: " + utils.strip_text(text))
             return None
 
         try:

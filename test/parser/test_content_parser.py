@@ -59,7 +59,7 @@ class TestContentParser(unittest.TestCase):
         existing.post_id = {}
         existing.is_pending = False
         existing.retry_at = 0.0
-        existing.get_post.return_value = "Goal text\n\nColorado: 1 Minnesota: 0"
+        existing.get_post.return_value = "Goal text\n\nCOL: 1 | MIN: 0"
         parser.highlight_list.add(existing)
 
         incoming = MagicMock()
@@ -86,8 +86,11 @@ class TestContentParser(unittest.TestCase):
             }
         }
 
-        parser.parse()
+        with patch("src.parser.content.log.info") as info:
+            parser.parse()
 
+        info.assert_called_once_with(
+            "Highlight 999 has already been posted: COL: 1 | MIN: 0")
         mock_queue.enqueue.assert_not_called()
         self.assertEqual(existing.post_id, {"_duplicate": None})
 
